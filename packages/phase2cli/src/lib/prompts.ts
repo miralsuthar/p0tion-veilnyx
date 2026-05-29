@@ -25,12 +25,17 @@ import { COMMAND_ERRORS, showError } from "./errors.js"
  * @param inactive <string> - the inactive option (default no).
  * @returns <Promise<Answers<string>>>
  */
-export const askForConfirmation = async (question: string, active = "yes", inactive = "no"): Promise<Answers<string>> =>
+export const askForConfirmation = async (
+    question: string,
+    active = "yes",
+    inactive = "no",
+    initialValue = false
+): Promise<Answers<string>> =>
     prompts({
         type: "toggle",
         name: "confirmation",
         message: theme.text.bold(question),
-        initial: false,
+        initial: initialValue,
         active,
         inactive
     })
@@ -427,7 +432,8 @@ export const promptCircuitInputData = async (
         const { confirmation } = await askForConfirmation(
             `The contribution verification can be performed using Cloud Functions (CF, cheaper for small contributions but limited to 1M constraints) or custom virtual machines (expensive but could scale up to 30M constraints). Be aware about VM costs and if you wanna learn more, please visit the documentation to have a complete overview about cost estimation of the two mechanisms.\nChoose the contribution verification mechanism`,
             `CF`, // eq. true.
-            `VM` // eq. false.
+            `VM`, // eq. false.
+            true // default to CF
         )
         cfOrVm = confirmation
             ? CircuitContributionVerificationMechanism.CF

@@ -48,7 +48,7 @@ export const startCeremony = functions
     .runWith({
         memory: "1GB"
     })
-    .pubsub.schedule(`every 30 minutes`)
+    .pubsub.schedule(`every 5 minutes`)
     .onRun(async () => {
         // Get ready to be opened ceremonies.
         const scheduledCeremoniesQuerySnap = await queryCeremoniesByStateAndDate(CeremonyState.SCHEDULED, true, "<=")

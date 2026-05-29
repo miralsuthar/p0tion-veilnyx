@@ -548,9 +548,13 @@ export const verifycontribution = functionsV2.https.onCall(
 
             const lastZkeyFilename = `${prefix}_${isFinalizing ? finalContributionIndex : lastZkeyIndex}.zkey`
 
-            // Prepare state for VM verification (if needed).
-            const ec2 = await createEC2Client()
-            const ssm = await createSSMClient()
+            // Prepare state for VM verification (only create clients when needed).
+            let ec2: EC2Client | undefined
+            let ssm: SSMClient | undefined
+            if (isUsingVM) {
+                ec2 = await createEC2Client()
+                ssm = await createSSMClient()
+            }
 
             // Step (1.A.1).
             // Get storage paths.
@@ -628,7 +632,7 @@ export const verifycontribution = functionsV2.https.onCall(
                     // Step (1.A.4.A.1).
                     if (isUsingVM) {
                         // Retrieve the contribution hash from the command output.
-                        lastZkeyBlake2bHash = await retrieveCommandOutput(ssm, vmInstanceId, commandId)
+                        lastZkeyBlake2bHash = await retrieveCommandOutput(ssm!, vmInstanceId, commandId)
 
                         const hashRegex = /[a-fA-F0-9]{64}/
                         const match = lastZkeyBlake2bHash.match(hashRegex)!
@@ -724,7 +728,7 @@ export const verifycontribution = functionsV2.https.onCall(
                     // however we want to continue without stopping as the
                     // verification was valid, and inform the coordinator
                     try {
-                        await stopEC2Instance(ec2, vmInstanceId)
+                        await stopEC2Instance(ec2!, vmInstanceId)
                     } catch (error: any) {
                         printLog(`Error while stopping VM instance ${vmInstanceId} - Error ${error}`, LogLevel.WARN)
                     }
@@ -801,12 +805,12 @@ export const verifycontribution = functionsV2.https.onCall(
                     let isVMRunning = false // true when the VM is up, otherwise false.
 
                     // Step (1.A.3.1).
-                    await startEC2Instance(ec2, vmInstanceId)
+                    await startEC2Instance(ec2!, vmInstanceId)
 
                     await sleep(60000) // nb. wait for VM startup (1 mins + retry).
 
                     // Check if the startup is running.
-                    isVMRunning = await checkIfVMRunning(ec2, vmInstanceId)
+                    isVMRunning = await checkIfVMRunning(ec2!, vmInstanceId)
 
                     printLog(`VM running: ${isVMRunning}`, LogLevel.DEBUG)
 
@@ -819,12 +823,12 @@ export const verifycontribution = functionsV2.https.onCall(
                     )
 
                     // Run.
-                    commandId = await runCommandUsingSSM(ssm, vmInstanceId, verificationCommand)
+                    commandId = await runCommandUsingSSM(ssm!, vmInstanceId, verificationCommand)
 
                     printLog(`Starting the execution of command ${commandId}`, LogLevel.DEBUG)
 
                     // Step (1.A.3.3).
-                    return await waitForVMCommandExecution(ssm, vmInstanceId, commandId)
+                    return await waitForVMCommandExecution(ssm!, vmInstanceId, commandId)
                         .then(async () => {
                             // Command execution successfully completed.
                             printLog(`Command ${commandId} execution has been successfully completed`, LogLevel.DEBUG)
