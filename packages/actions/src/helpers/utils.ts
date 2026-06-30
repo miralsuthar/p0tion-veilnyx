@@ -124,11 +124,13 @@ export const extractPoTFromFilename = (potCompleteFilename: string): number =>
 
 /**
  * Automate the generation of an entropy for a contribution.
- * @dev Took inspiration from here https://github.com/glamperd/setup-mpc-ui/blob/master/client/src/state/Compute.tsx#L112.
- * @todo we need to improve the entropy generation (too naive).
- * @returns <string> - the auto-generated entropy.
+ * @dev Uses the platform CSPRNG via the Web Crypto API (globalThis.crypto), available
+ * natively in browsers and in Node >= 20 (this package's engines floor). Produces 256
+ * cryptographically-random bytes. The toxic-waste value is held in memory only and is
+ * never logged or persisted.
+ * @returns <string> - the auto-generated entropy (256 comma-separated byte values).
  */
-export const autoGenerateEntropy = () => new Uint8Array(256).map(() => Math.random() * 256).toString()
+export const autoGenerateEntropy = () => globalThis.crypto.getRandomValues(new Uint8Array(256)).toString()
 
 /**
  * Check and return the circuit document based on its sequence position among a set of circuits (if any).
