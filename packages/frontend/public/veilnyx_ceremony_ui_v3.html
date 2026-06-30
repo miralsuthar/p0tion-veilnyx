@@ -1,0 +1,313 @@
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono&display=swap');
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Inter',sans-serif;}
+.wrap{background:#000;border-radius:18px;overflow:hidden;position:relative;min-height:1050px;}
+
+.nav{display:flex;align-items:center;justify-content:space-between;padding:20px 36px;border-bottom:1px solid rgba(255,255,255,0.07);}
+.logo{display:flex;align-items:center;gap:6px;}
+.logo-text{font-size:18px;font-weight:900;color:#fff;letter-spacing:-0.5px;}
+.nav-links{display:flex;align-items:center;gap:26px;}
+.nav-link{font-size:13px;color:rgba(255,255,255,0.45);font-weight:600;}
+.nav-link.active{color:#fff;position:relative;}
+.nav-link.active::after{content:'';position:absolute;bottom:-21px;left:0;right:0;height:2px;background:#2563EB;}
+.search-box{display:flex;align-items:center;gap:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,0.08);border-radius:9px;padding:8px 12px;width:190px;}
+.search-box input{background:none;border:none;outline:none;color:#fff;font-size:11.5px;width:100%;}
+.search-box input::placeholder{color:rgba(255,255,255,0.3);}
+.search-kbd{font-size:9px;background:rgba(255,255,255,0.08);border-radius:4px;padding:2px 5px;color:rgba(255,255,255,0.4);font-weight:700;flex-shrink:0;}
+.connect-btn{font-size:12px;font-weight:700;color:#fff;background:#2563EB;border-radius:8px;padding:8px 16px;}
+
+/* BANNER — bold, brand-forward, sits right under nav */
+.banner{
+  position:relative;overflow:hidden;
+  background:linear-gradient(135deg, #0A0F1F 0%, #050810 60%, #000 100%);
+  border-bottom:1px solid rgba(37,99,235,0.2);
+  padding:56px 36px 44px;
+  text-align:center;
+}
+.banner-glow{position:absolute;top:-200px;left:50%;transform:translateX(-50%);width:900px;height:500px;background:radial-gradient(ellipse, rgba(37,99,235,0.18), transparent 65%);pointer-events:none;}
+.banner-grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);background-size:48px 48px;mask-image:radial-gradient(ellipse at center, black 30%, transparent 75%);pointer-events:none;}
+
+.banner-inner{position:relative;max-width:720px;margin:0 auto;}
+.banner-eyebrow{display:inline-flex;align-items:center;gap:7px;font-size:10.5px;letter-spacing:2.5px;color:#5B9BFF;font-weight:700;text-transform:uppercase;margin-bottom:18px;background:rgba(37,99,235,0.1);border:1px solid rgba(37,99,235,0.25);border-radius:20px;padding:6px 14px;}
+.banner-title{font-size:40px;font-weight:900;color:#fff;letter-spacing:-1.2px;margin-bottom:14px;line-height:1.12;}
+.banner-title .blue{color:#5B9BFF;}
+.banner-sub{font-size:14.5px;color:rgba(255,255,255,0.45);line-height:1.65;margin-bottom:28px;max-width:600px;margin-left:auto;margin-right:auto;}
+
+/* THE CTA — primary action, impossible to miss */
+.cta-row{display:flex;gap:12px;justify-content:center;margin-bottom:24px;flex-wrap:wrap;}
+.cta-primary{
+  display:flex;align-items:center;gap:9px;
+  background:#2563EB;color:#fff;border:none;
+  padding:15px 26px;border-radius:12px;font-size:14.5px;font-weight:800;
+  box-shadow:0 8px 24px rgba(37,99,235,0.35);
+}
+.cta-secondary{
+  display:flex;align-items:center;gap:8px;
+  background:rgba(255,255,255,0.04);color:#fff;border:1px solid rgba(255,255,255,0.12);
+  padding:15px 22px;border-radius:12px;font-size:13.5px;font-weight:700;
+}
+
+.premise-bar{
+  display:flex;align-items:center;gap:12px;
+  max-width:620px;margin:0 auto;
+  background:rgba(255,255,255,0.025);border:1px solid rgba(255,255,255,0.07);
+  border-radius:11px;padding:13px 16px;text-align:left;
+}
+.premise-icon{width:30px;height:30px;border-radius:8px;background:rgba(37,99,235,0.14);display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.premise-text{font-size:11.5px;color:rgba(255,255,255,0.45);line-height:1.55;}
+.premise-text b{color:#fff;}
+
+.status-bar{
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  background:rgba(74,222,128,0.07);border-bottom:1px solid rgba(74,222,128,0.18);
+  padding:10px;font-size:12px;font-weight:700;color:#4ADE80;
+}
+.status-dot{width:7px;height:7px;border-radius:50%;background:#4ADE80;position:relative;}
+.status-dot::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:1px solid #4ADE80;animation:pulseRing 2s ease-out infinite;}
+@keyframes pulseRing{0%{transform:scale(0.6);opacity:0.8;}100%{transform:scale(2);opacity:0;}}
+
+/* CENTERED single-column ceremony content */
+.center-wrap{max-width:760px;margin:0 auto;padding:34px 36px 40px;}
+
+.progress-card{background:#0A0A0A;border:1px solid rgba(255,255,255,0.08);border-radius:16px;padding:24px;margin-bottom:18px;}
+.pc-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;}
+.pc-title{font-size:14.5px;font-weight:700;color:#fff;}
+.pc-sub{font-size:11.5px;color:rgba(255,255,255,0.35);margin-top:3px;}
+.pc-count{text-align:right;}
+.pc-count-num{font-size:25px;font-weight:800;color:#5B9BFF;font-family:'Space Mono',monospace;}
+.pc-count-label{font-size:10px;color:rgba(255,255,255,0.3);margin-top:2px;}
+.progress-track{height:8px;border-radius:6px;background:rgba(255,255,255,0.06);overflow:hidden;margin-bottom:10px;}
+.progress-fill{height:100%;background:linear-gradient(90deg,#1E3A8A,#2563EB);border-radius:6px;}
+.progress-labels{display:flex;justify-content:space-between;font-size:10.5px;color:rgba(255,255,255,0.3);font-family:'Space Mono',monospace;}
+
+/* circuits row, horizontal now since column is centered/narrower */
+.circuits-row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px;}
+.circuit-card{background:#0A0A0A;border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:14px 12px;text-align:center;}
+.circuit-icon{font-size:18px;margin-bottom:6px;}
+.circuit-name{font-size:11px;font-weight:700;color:#fff;margin-bottom:3px;}
+.circuit-meta{font-size:9.5px;color:rgba(255,255,255,0.3);font-family:'Space Mono',monospace;margin-bottom:6px;}
+.circuit-status{font-size:8px;letter-spacing:1px;font-weight:700;padding:3px 7px;border-radius:4px;display:inline-block;}
+.circuit-status.open{color:#4ADE80;background:rgba(74,222,128,0.1);}
+.circuit-status.done{color:#5B9BFF;background:rgba(37,99,235,0.1);}
+
+.steps-card{background:#0A0A0A;border:1px solid rgba(255,255,255,0.08);border-radius:16px;padding:24px;margin-bottom:18px;}
+.steps-head-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;}
+.steps-title{font-size:14.5px;font-weight:700;color:#fff;margin-bottom:4px;}
+.steps-sub{font-size:11.5px;color:rgba(255,255,255,0.35);}
+.guide-link{font-size:11.5px;color:#5B9BFF;font-weight:700;flex-shrink:0;}
+.step-row{display:flex;gap:14px;margin-bottom:20px;}
+.step-row:last-child{margin-bottom:0;}
+.step-num{width:28px;height:28px;border-radius:50%;background:rgba(37,99,235,0.14);border:1px solid rgba(37,99,235,0.3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#5B9BFF;flex-shrink:0;}
+.step-content{flex:1;}
+.step-title{font-size:13px;font-weight:700;color:#fff;margin-bottom:3px;}
+.step-desc{font-size:12px;color:rgba(255,255,255,0.4);line-height:1.55;}
+.code-block{background:#000;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:9px 13px;margin-top:7px;font-family:'Space Mono',monospace;font-size:11px;color:#5B9BFF;display:flex;justify-content:space-between;align-items:center;}
+.copy-btn{font-size:9.5px;color:rgba(255,255,255,0.4);font-weight:700;letter-spacing:0.5px;}
+
+.security-card{background:#0A0A0A;border:1px solid rgba(37,99,235,0.18);border-radius:16px;padding:22px;margin-bottom:18px;}
+.security-title{font-size:14px;font-weight:700;color:#fff;margin-bottom:14px;display:flex;align-items:center;gap:8px;}
+.security-row{display:flex;gap:12px;margin-bottom:13px;}
+.security-row:last-child{margin-bottom:0;}
+.security-check{width:18px;height:18px;border-radius:5px;background:rgba(74,222,128,0.12);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px;}
+.security-text{font-size:11.5px;color:rgba(255,255,255,0.45);line-height:1.55;}
+.security-text b{color:#fff;}
+
+.bottom-row{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+.activity-card,.verify-card{background:#0A0A0A;border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:18px;}
+.side-title{font-size:12px;font-weight:700;color:#fff;margin-bottom:12px;display:flex;align-items:center;gap:7px;}
+.activity-row{display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:10.5px;}
+.activity-row:last-child{border-bottom:none;}
+.activity-dot{width:5px;height:5px;border-radius:50%;background:#5B9BFF;flex-shrink:0;}
+.activity-text{color:rgba(255,255,255,0.5);flex:1;}
+.activity-text b{color:#fff;font-weight:700;font-family:'Space Mono',monospace;}
+.activity-time{color:rgba(255,255,255,0.25);font-size:9.5px;flex-shrink:0;}
+.verify-text{font-size:11px;color:rgba(255,255,255,0.45);line-height:1.5;margin-bottom:10px;}
+.verify-btn{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#5B9BFF;border:1px solid rgba(37,99,235,0.35);border-radius:8px;padding:7px 14px;}
+</style>
+
+<div class="wrap">
+  <div class="nav">
+    <div class="logo">
+      <svg width="22" height="20" viewBox="0 0 50 46" fill="none">
+        <rect x="0" y="19" width="9" height="9" fill="#2563EB"/>
+        <path d="M11 19 L11 4 L22 4 L22 16 L28 16 L28 4 L39 4 L39 19 L25 42 L11 19 Z" fill="#fff"/>
+      </svg>
+      <div class="logo-text">eilnyx</div>
+    </div>
+    <div class="nav-links">
+      <div class="nav-link active">Ceremonies</div>
+      <div class="nav-link">Guide</div>
+      <div class="nav-link">FAQ</div>
+      <div class="search-box">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21 L16.65 16.65"/></svg>
+        <input placeholder="Search ceremonies..." />
+        <span class="search-kbd">⌘K</span>
+      </div>
+      <div class="connect-btn">Connect GitHub</div>
+    </div>
+  </div>
+
+  <!-- BANNER -->
+  <div class="banner">
+    <div class="banner-glow"></div>
+    <div class="banner-grid"></div>
+    <div class="banner-inner">
+      <div class="banner-eyebrow">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#5B9BFF" stroke-width="2.5"><rect x="3" y="9" width="18" height="11" rx="2"/><path d="M7 9 V6 a5 5 0 0 1 10 0 v3"/></svg>
+        MPC Phase 2 Trusted Setup
+      </div>
+      <div class="banner-title">One honest contributor<br>is <span class="blue">all it takes.</span></div>
+      <div class="banner-sub">Veilnyx's privacy circuits need a Phase 2 trusted setup before they're production-ready. As long as a single participant destroys their randomness afterward, the parameters stay secure — even if everyone else is compromised.</div>
+
+      <div class="cta-row">
+        <button class="cta-primary">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M12 2 L12 14 M8 6 L12 2 L16 6"/><path d="M3 14 V19 a2 2 0 0 0 2 2 H19 a2 2 0 0 0 2-2 V14"/></svg>
+          Start contributing
+        </button>
+        <button class="cta-secondary">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+          Read the guide
+        </button>
+      </div>
+
+      <div class="premise-bar">
+        <div class="premise-icon">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5B9BFF" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8 V12 L15 14"/></svg>
+        </div>
+        <div class="premise-text">Runs on <b>p0tion</b>, the toolkit behind PSE/Ethereum Foundation ceremonies with 140,000+ contributors. Veilnyx never sees or stores your randomness.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="status-bar">
+    <div class="status-dot"></div>
+    Ceremony is live — accepting contributions now
+  </div>
+
+  <!-- CENTERED CEREMONY CONTENT -->
+  <div class="center-wrap">
+    <div class="progress-card">
+      <div class="pc-head">
+        <div>
+          <div class="pc-title">Overall progress</div>
+          <div class="pc-sub">Across all 4 Veilnyx circuits</div>
+        </div>
+        <div class="pc-count">
+          <div class="pc-count-num">1,247</div>
+          <div class="pc-count-label">contributors so far</div>
+        </div>
+      </div>
+      <div class="progress-track"><div class="progress-fill" style="width:62%;"></div></div>
+      <div class="progress-labels"><span>62% complete</span><span>Est. 4 days remaining</span></div>
+    </div>
+
+    <div class="circuits-row">
+      <div class="circuit-card">
+        <div class="circuit-icon">🔐</div>
+        <div class="circuit-name">ShieldedTransfer</div>
+        <div class="circuit-meta">412 contribs</div>
+        <div class="circuit-status open">OPEN</div>
+      </div>
+      <div class="circuit-card">
+        <div class="circuit-icon">🧾</div>
+        <div class="circuit-name">ComplianceProof</div>
+        <div class="circuit-meta">389 contribs</div>
+        <div class="circuit-status open">OPEN</div>
+      </div>
+      <div class="circuit-card">
+        <div class="circuit-icon">🔄</div>
+        <div class="circuit-name">NullifierCheck</div>
+        <div class="circuit-meta">446 contribs</div>
+        <div class="circuit-status open">OPEN</div>
+      </div>
+      <div class="circuit-card">
+        <div class="circuit-icon">✓</div>
+        <div class="circuit-name">MerkleInclusion</div>
+        <div class="circuit-meta">3 days ago</div>
+        <div class="circuit-status done">FINAL</div>
+      </div>
+    </div>
+
+    <div class="steps-card">
+      <div class="steps-head-row">
+        <div>
+          <div class="steps-title">How to contribute</div>
+          <div class="steps-sub">Takes 5–10 minutes. No cryptography background required.</div>
+        </div>
+        <div class="guide-link">Full guide →</div>
+      </div>
+
+      <div class="step-row">
+        <div class="step-num">1</div>
+        <div class="step-content">
+          <div class="step-title">Install the CLI</div>
+          <div class="step-desc">Works on Mac, Linux, and Windows (WSL). Requires Node.js 16+.</div>
+          <div class="code-block"><span>npm install -g @p0tion/phase2cli</span><span class="copy-btn">COPY</span></div>
+        </div>
+      </div>
+      <div class="step-row">
+        <div class="step-num">2</div>
+        <div class="step-content">
+          <div class="step-title">Authenticate with GitHub</div>
+          <div class="step-desc">Used only to rate-limit and prevent spam — no access to your repos or data.</div>
+          <div class="code-block"><span>phase2cli auth</span><span class="copy-btn">COPY</span></div>
+        </div>
+      </div>
+      <div class="step-row">
+        <div class="step-num">3</div>
+        <div class="step-content">
+          <div class="step-title">Contribute your entropy</div>
+          <div class="step-desc">Randomness is generated and mixed in locally — it never leaves your device.</div>
+          <div class="code-block"><span>phase2cli contribute</span><span class="copy-btn">COPY</span></div>
+        </div>
+      </div>
+      <div class="step-row">
+        <div class="step-num">4</div>
+        <div class="step-content">
+          <div class="step-title">Save your contribution hash</div>
+          <div class="step-desc">Use it any time to verify your contribution is in the final transcript.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="security-card">
+      <div class="security-title">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5B9BFF" stroke-width="2"><path d="M12 2 L20 6 V12 C20 17 16.5 20 12 21 C7.5 20 4 17 4 12 V6 Z"/></svg>
+        What this ceremony guarantees
+      </div>
+      <div class="security-row">
+        <div class="security-check"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="3"><path d="M5 12 L10 17 L19 8"/></svg></div>
+        <div class="security-text"><b>1-of-N trust assumption.</b> Secure if even one of the 1,247+ contributors discarded their randomness honestly.</div>
+      </div>
+      <div class="security-row">
+        <div class="security-check"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="3"><path d="M5 12 L10 17 L19 8"/></svg></div>
+        <div class="security-text"><b>Publicly verifiable transcript.</b> Every contribution and hash is published for anyone to check.</div>
+      </div>
+      <div class="security-row">
+        <div class="security-check"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="3"><path d="M5 12 L10 17 L19 8"/></svg></div>
+        <div class="security-text"><b>No custody of your randomness.</b> Entropy is generated and discarded client-side, never sent to Veilnyx.</div>
+      </div>
+    </div>
+
+    <div class="bottom-row">
+      <div class="activity-card">
+        <div class="side-title">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#5B9BFF" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7 V12 L15 15"/></svg>
+          Live activity
+        </div>
+        <div class="activity-row"><div class="activity-dot"></div><div class="activity-text">Contribution from <b>0x9f8b...e1c</b></div><div class="activity-time">2m ago</div></div>
+        <div class="activity-row"><div class="activity-dot"></div><div class="activity-text">Contribution from <b>0x4a21...77f</b></div><div class="activity-time">6m ago</div></div>
+        <div class="activity-row"><div class="activity-dot"></div><div class="activity-text">Contribution from <b>0x12c4...90b</b></div><div class="activity-time">11m ago</div></div>
+      </div>
+      <div class="verify-card">
+        <div class="side-title">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#5B9BFF" stroke-width="2"><path d="M9 12 L11 14 L15 10"/><path d="M12 2 L20 6 V12 C20 17 16.5 20 12 21 C7.5 20 4 17 4 12 V6 Z"/></svg>
+          Verify the transcript
+        </div>
+        <div class="verify-text">Anyone can independently confirm every contribution was included correctly in the final parameters.</div>
+        <div class="verify-btn">View transcript →</div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -26,7 +26,10 @@ export default {
             sourceMap: true
         }),
         (copy as any)({
-            targets: [{ src: "public/*", dest: "dist/public" }]
+            targets: [
+                { src: "public/*", dest: "dist/public" },
+                { src: ".env", dest: "dist" }
+            ]
         }),
         cleanup({ comments: "jsdoc" })
     ]
