@@ -1,5 +1,6 @@
 import { initializeApp, getApps, FirebaseApp } from "firebase/app"
 import { getFirestore, Firestore } from "firebase/firestore"
+import { getFunctions, Functions } from "firebase/functions"
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -11,6 +12,7 @@ const firebaseConfig = {
 
 let app: FirebaseApp
 let db: Firestore
+let functions: Functions
 
 if (!getApps().length) {
   app = initializeApp(firebaseConfig)
@@ -19,5 +21,7 @@ if (!getApps().length) {
 }
 
 db = getFirestore(app)
+// Cloud Functions are deployed to europe-west1 (see backend functions.region(...)).
+functions = getFunctions(app, "europe-west1")
 
-export { app, db }
+export { app, db, functions }
