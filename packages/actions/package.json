@@ -7,9 +7,16 @@
     "bugs": "https://github.com/privacy-scaling-explorations/p0tion/issues",
     "license": "MIT",
     "exports": {
-        "import": "./dist/index.mjs",
-        "require": "./dist/index.node.js",
-        "types": "./dist/types/src/index.d.ts"
+        ".": {
+            "browser": "./dist/index.browser.mjs",
+            "import": "./dist/index.mjs",
+            "require": "./dist/index.node.js",
+            "types": "./dist/types/src/index.d.ts"
+        },
+        "./browser": {
+            "import": "./dist/index.browser.mjs",
+            "types": "./dist/types/src/index.browser.d.ts"
+        }
     },
     "main": "dist/index.node.js",
     "types": "dist/types/src/index.d.ts",

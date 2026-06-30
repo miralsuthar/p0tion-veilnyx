@@ -1,0 +1,198 @@
+import { Functions } from "firebase/functions"
+import { ETagWithPartNumber, TemporaryParticipantContributionData } from "../types/index"
+import {
+    completeMultiPartUpload,
+    generateGetObjectPreSignedUrl,
+    generatePreSignedUrlsParts,
+    openMultiPartUpload,
+    temporaryStoreCurrentContributionMultiPartUploadId,
+    temporaryStoreCurrentContributionUploadedChunkData
+} from "./functions"
+
+// Browser-safe storage I/O for the in-browser contributor.
+// Uses ONLY native fetch + Blob — no fs, os, path, https, mime-types, node-fetch, Buffer, or streams.
+// The Cloud Function callables (./functions) and the presigned URLs are reused unchanged.
+// No artifact bytes are ever written to disk / localStorage / IndexedDB — everything stays in memory.
+
+export type BlobChunkWithUrl = { partNumber: number; chunk: Blob; preSignedUrl: string }
+
+/**
+ * Minimal retry wrapper around native fetch (replaces @adobe/node-fetch-retry).
+ * Retries ONLY transient network errors and transient HTTP statuses (429/5xx). Any other non-ok
+ * status is returned to the caller unchanged (so they can decide), and a persistent network error is
+ * rethrown after the final attempt — it is never swallowed into a silent success.
+ */
+const fetchWithRetry = async (
+    url: string,
+    init: RequestInit,
+    { retries = 5, baseDelayMs = 500, maxDelayMs = 60000 }: { retries?: number; baseDelayMs?: number; maxDelayMs?: number } = {}
+): Promise<Response> => {
+    let attempt = 0
+    // eslint-disable-next-line no-constant-condition
+    for (;;) {
+        try {
+            const res = await fetch(url, init)
+            // Success, or a non-retryable status -> hand the Response back to the caller as-is.
+            if (res.ok || ![429, 500, 502, 503, 504].includes(res.status) || attempt >= retries) return res
+        } catch (err) {
+            // Transport-level failure. Rethrow once retries are exhausted; never return a fake success.
+            if (attempt >= retries) throw err
+        }
+        await new Promise((resolve) => {
+            setTimeout(resolve, Math.min(maxDelayMs, baseDelayMs * 2 ** attempt))
+        })
+        attempt += 1
+    }
+}
+
+/**
+ * Download a ceremony artifact fully into memory via the same presigned GET URL (no disk).
+ * @returns <Promise<Uint8Array>> - the artifact bytes, held in memory only.
+ */
+export const downloadCeremonyArtifactToBytes = async (
+    cloudFunctions: Functions,
+    bucketName: string,
+    storagePath: string
+): Promise<Uint8Array> => {
+    const url = await generateGetObjectPreSignedUrl(cloudFunctions, bucketName, storagePath)
+    const response = await fetchWithRetry(url, { method: "GET" })
+    if (!response.ok)
+        throw new Error(`Unable to download ${storagePath} from ${bucketName} (status ${response.status}).`)
+    return new Uint8Array(await response.arrayBuffer())
+}
+
+/**
+ * Slice an in-memory Blob into chunks and request a presigned PUT url for each part.
+ * Browser equivalent of getChunksAndPreSignedUrls (which reads from disk via fs.createReadStream).
+ */
+export const getChunksAndPreSignedUrlsFromBlob = async (
+    cloudFunctions: Functions,
+    bucketName: string,
+    objectKey: string,
+    data: Blob,
+    uploadId: string,
+    configStreamChunkSizeMB: number,
+    ceremonyId?: string
+): Promise<BlobChunkWithUrl[]> => {
+    const chunkSize = configStreamChunkSizeMB * 1024 * 1024 // convert to MB.
+
+    // Split into chunks via Blob.slice (no bytes copied until the slice is read by fetch).
+    const chunks: Blob[] = []
+    for (let start = 0; start < data.size; start += chunkSize)
+        chunks.push(data.slice(start, Math.min(start + chunkSize, data.size)))
+
+    if (!chunks.length) throw new Error("Unable to split an empty file into chunks.")
+
+    const preSignedUrls: string[] = await generatePreSignedUrlsParts(
+        cloudFunctions,
+        bucketName,
+        objectKey,
+        uploadId,
+        chunks.length,
+        ceremonyId
+    )
+
+    return chunks.map((chunk, index) => ({ partNumber: index + 1, chunk, preSignedUrl: preSignedUrls[index] }))
+}
+
+/**
+ * PUT each chunk to its presigned url with native fetch. The ETag is read back from the response
+ * (the bucket CORS exposes ETag), enabling multi-part completion and resumable uploads.
+ */
+export const uploadPartsBrowser = async (
+    chunksWithUrls: BlobChunkWithUrl[],
+    cloudFunctions?: Functions,
+    ceremonyId?: string,
+    alreadyUploadedChunks?: ETagWithPartNumber[],
+    onProgress?: (completed: number, total: number) => void
+): Promise<ETagWithPartNumber[]> => {
+    const uploadedChunks: ETagWithPartNumber[] = alreadyUploadedChunks ?? []
+
+    for (let i = alreadyUploadedChunks ? alreadyUploadedChunks.length : 0; i < chunksWithUrls.length; i += 1) {
+        const { preSignedUrl, chunk, partNumber } = chunksWithUrls[i]
+
+        // The browser sets Content-Length itself (and forbids overriding it); we send no Content-Type
+        // so it cannot conflict with the presigned PUT signature. No https.Agent — the browser manages
+        // its own connection pool.
+        const response = await fetchWithRetry(preSignedUrl, { method: "PUT", body: chunk })
+
+        if (!response.ok)
+            throw new Error(
+                `Unable to upload chunk number ${i}. Please, terminate the current session and retry to resume from the latest uploaded chunk.`
+            )
+
+        const etagChunk = { ETag: response.headers.get("etag") || undefined, PartNumber: partNumber }
+        uploadedChunks.push(etagChunk)
+
+        // Temporary store uploaded chunk data to enable later resumable contribution (contribution only).
+        if (!!ceremonyId && !!cloudFunctions)
+            await temporaryStoreCurrentContributionUploadedChunkData(cloudFunctions, ceremonyId, etagChunk)
+
+        if (onProgress) onProgress(uploadedChunks.length, chunksWithUrls.length)
+    }
+
+    return uploadedChunks
+}
+
+/**
+ * Multi-part upload an in-memory artifact (Blob or Uint8Array). Implements the identical protocol and
+ * uses the identical presigned PUT urls as the Node multiPartUpload; only the chunk source (Blob.slice)
+ * and transport (native fetch) differ. Backend is untouched.
+ */
+export const multiPartUploadFromData = async (
+    cloudFunctions: Functions,
+    bucketName: string,
+    objectKey: string,
+    data: Blob | Uint8Array,
+    configStreamChunkSizeMB: number,
+    ceremonyId?: string,
+    temporaryDataToResumeMultiPartUpload?: TemporaryParticipantContributionData,
+    onProgress?: (completed: number, total: number) => void
+) => {
+    // `data as BlobPart`: a Uint8Array is a valid BlobPart at runtime; the cast only satisfies the
+    // DOM lib's over-strict ArrayBuffer vs ArrayBufferLike (SharedArrayBuffer) typing.
+    const blob = data instanceof Blob ? data : new Blob([data as BlobPart])
+
+    let multiPartUploadId = ""
+    let alreadyUploadedChunks: ETagWithPartNumber[] = []
+
+    // Step (0): resume an existing multi-part upload, or open a new one.
+    if (temporaryDataToResumeMultiPartUpload && !!temporaryDataToResumeMultiPartUpload.uploadId) {
+        multiPartUploadId = temporaryDataToResumeMultiPartUpload.uploadId
+        alreadyUploadedChunks = temporaryDataToResumeMultiPartUpload.chunks
+    } else {
+        multiPartUploadId = await openMultiPartUpload(cloudFunctions, bucketName, objectKey, ceremonyId)
+        if (ceremonyId)
+            await temporaryStoreCurrentContributionMultiPartUploadId(cloudFunctions, ceremonyId, multiPartUploadId)
+    }
+
+    // Step (1): presigned url per chunk.
+    const chunksWithUrls = await getChunksAndPreSignedUrlsFromBlob(
+        cloudFunctions,
+        bucketName,
+        objectKey,
+        blob,
+        multiPartUploadId,
+        configStreamChunkSizeMB,
+        ceremonyId
+    )
+
+    // Step (2): upload the chunks.
+    const partNumbersAndETags = await uploadPartsBrowser(
+        chunksWithUrls,
+        cloudFunctions,
+        ceremonyId,
+        alreadyUploadedChunks,
+        onProgress
+    )
+
+    // Step (3): complete the multi-part upload.
+    await completeMultiPartUpload(
+        cloudFunctions,
+        bucketName,
+        objectKey,
+        multiPartUploadId,
+        partNumbersAndETags,
+        ceremonyId
+    )
+}
