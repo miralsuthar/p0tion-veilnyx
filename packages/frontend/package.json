@@ -5,11 +5,12 @@
   "scripts": {
     "dev": "next dev",
     "verify:vendor": "node scripts/verify-vendor.mjs",
-    "build": "node scripts/verify-vendor.mjs && next build",
+    "build:actions": "yarn workspace @p0tion/actions build",
+    "build": "yarn build:actions && node scripts/verify-vendor.mjs && next build",
     "start": "next start",
     "lint": "eslint",
-    "deploy": "node scripts/verify-vendor.mjs && next build && firebase deploy --only hosting",
-    "deploy:preview": "node scripts/verify-vendor.mjs && next build && firebase hosting:channel:deploy preview"
+    "deploy": "yarn build && firebase deploy --only hosting",
+    "deploy:preview": "yarn build && firebase hosting:channel:deploy preview"
   },
   "dependencies": {
     "@p0tion/actions": "workspace:^",
