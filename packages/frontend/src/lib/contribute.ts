@@ -303,11 +303,13 @@ export const startContribution = async (
 
         // When the participant has finished all circuits, publish the attestation server-side.
         if (p.status === "DONE" || p.status === "CONTRIBUTED") {
+            onState({ status: p.status, step: p.contributionStep, message: "Contribution verified! Publishing your attestation…", uploadPercent: undefined })
             try {
                 const gistUrl = await publishAttestation(ceremonyId)
-                onState({ status: p.status, gistUrl })
+                onState({ message: "Contribution complete — thank you for contributing! 🎉", gistUrl })
             } catch (err) {
-                onState({ error: err instanceof Error ? err.message : String(err) })
+                // The contribution is complete and verified regardless; attestation publishing is optional.
+                onState({ message: "Contribution complete and verified. (Attestation publishing is unavailable.)", error: err instanceof Error ? err.message : String(err) })
             }
             return
         }
