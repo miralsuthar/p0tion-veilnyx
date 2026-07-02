@@ -6,6 +6,7 @@ import {
     progressToNextCircuitForContribution,
     resumeContributionAfterTimeoutExpiration,
     permanentlyStoreCurrentContributionTimeAndHash,
+    verifyContribution,
     downloadCeremonyArtifactToBytes,
     multiPartUploadFromData,
     getBucketName,
@@ -31,6 +32,8 @@ const cf = functions as unknown as Functions
 // Ceremony deploy config that the CLI reads from process.env — surfaced to the browser via NEXT_PUBLIC.
 const BUCKET_POSTFIX = process.env.NEXT_PUBLIC_CEREMONY_BUCKET_POSTFIX ?? ""
 const CHUNK_SIZE_MB = Number(process.env.NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB ?? "50")
+// Direct URL of the verifycontribution V2 Cloud Function (the CLI reads FIREBASE_CF_URL_VERIFY_CONTRIBUTION).
+const VERIFY_CF_URL = process.env.NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION ?? ""
 
 // Verbose diagnostics — logs only NON-SECRET facts (steps, sizes, timings, URLs, errors). No entropy
 // ever reaches this module, so nothing here can leak it.
@@ -137,6 +140,7 @@ export const startContribution = async (
     let inFlight = false // a step is currently being processed
     let pendingRecheck = false // a snapshot arrived while busy; re-read the LATEST state when the step finishes
     let resuming = false // guard against double-calling the timeout-resume CF on repeated EXHUMED snapshots
+    let verifyRequested = false // guard against double-calling verifyContribution while VERIFYING
 
     const participantRef = doc(db, `ceremonies/${ceremonyId}/participants`, userId)
 
@@ -163,6 +167,7 @@ export const startContribution = async (
         const nextZkeyPath = getZkeyStorageFilePath(circuit.prefix, `${circuit.prefix}_${nextIndex}.zkey`)
         const bucketName = getBucketName(ceremonyPrefix, BUCKET_POSTFIX)
         clog("handle step", { step: p.contributionStep, circuitId: circuit.id, prefix: circuit.prefix, completedContributions: circuit.completedContributions, bucketName, lastZkeyPath, nextZkeyPath })
+        if (p.contributionStep !== "VERIFYING") verifyRequested = false // reset per-circuit verify guard
 
         inFlight = true
         try {
@@ -243,9 +248,27 @@ export const startContribution = async (
                     break
                 }
                 case "VERIFYING": {
-                    // Server-side verification — nothing to do client-side; the snapshot will reflect the result.
-                    clog("VERIFYING: waiting for server-side verification")
-                    onState({ step: "VERIFYING", message: "Your contribution is being verified by the coordinator…" })
+                    // The client must INVOKE the verifycontribution V2 Cloud Function (as the CLI does);
+                    // it does not run on its own. It downloads the uploaded zKey and verifies it server-side.
+                    if (verifyRequested) {
+                        clog("VERIFYING: verification already requested — awaiting result")
+                        break
+                    }
+                    if (!VERIFY_CF_URL) {
+                        throw new Error(
+                            "Missing NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION (the verifycontribution function URL)."
+                        )
+                    }
+                    verifyRequested = true
+                    onState({ step: "VERIFYING", message: "Verifying your contribution on the server (this can take a while)…" })
+                    const circuitRef = doc(db, `ceremonies/${ceremonyId}/circuits`, circuit.id)
+                    const circuitSnap = await getDoc(circuitRef)
+                    // verifyContribution needs a FirebaseDocumentInfo ({ id, ref, data }); build it from the circuit doc.
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    const circuitDocInfo = { id: circuit.id, ref: circuitRef, data: circuitSnap.data() } as any
+                    clog("VERIFYING: calling verifycontribution", VERIFY_CF_URL)
+                    await verifyContribution(cf, ceremonyId, circuitDocInfo, bucketName, contributorId, VERIFY_CF_URL)
+                    clog("VERIFYING: verifycontribution returned")
                     break
                 }
                 default:
