@@ -1,4 +1,4 @@
-import { doc, onSnapshot, getDoc, collection, getDocs } from "firebase/firestore"
+import { doc, onSnapshot, getDoc, getDocFromServer, collection, getDocs } from "firebase/firestore"
 import type { Functions } from "firebase/functions"
 import {
     checkParticipantForCeremony,
@@ -135,19 +135,20 @@ export const startContribution = async (
     let downloadedZkey: ArrayBuffer | null = null
     let contributedZkey: ArrayBuffer | null = null
     let inFlight = false // a step is currently being processed
-    let pending: HandleData | null = null // latest snapshot that arrived while busy (coalesced to size 1)
+    let pendingRecheck = false // a snapshot arrived while busy; re-read the LATEST state when the step finishes
     let resuming = false // guard against double-calling the timeout-resume CF on repeated EXHUMED snapshots
 
     const participantRef = doc(db, `ceremonies/${ceremonyId}/participants`, userId)
 
     const handle = async (p: HandleData) => {
-        // If a step is already running, remember the LATEST snapshot and process it when the step finishes.
-        // Critical: progressToNextContributionStep is called INSIDE a step and advances the participant doc,
-        // which fires the next snapshot while we are still inFlight. Without coalescing, that next step is
-        // dropped and the machine stalls one step in (e.g. it computes, then sits at UPLOADING forever).
+        // If a step is already running, note that we must re-check state afterwards. Critical:
+        // progressToNextContributionStep is called INSIDE a step and advances the participant doc, which
+        // fires the next snapshot while we are still inFlight. We DON'T replay that snapshot's data (it may
+        // be stale — an intermediate same-step write can arrive before the real next-step write, causing a
+        // double compute/upload). Instead, when the step finishes we re-read the LATEST state and act on it.
         if (inFlight) {
-            pending = p
-            clog("handle: busy — queued latest snapshot", { step: p.contributionStep })
+            pendingRecheck = true
+            clog("handle: busy — will re-check latest state when the current step finishes", { step: p.contributionStep })
             return
         }
         if (p.status !== "CONTRIBUTING") return
@@ -255,14 +256,19 @@ export const startContribution = async (
             onState({ error: err instanceof Error ? err.message : String(err) })
         } finally {
             inFlight = false
-            // Process the most recent snapshot that arrived while this step was running (typically the
-            // NEXT step, produced by our own progressToNextContributionStep). This is what keeps the
-            // state machine advancing instead of stalling one step behind.
-            if (pending) {
-                const next = pending
-                pending = null
-                clog("handle: processing queued snapshot", { step: next.contributionStep })
-                void handle(next)
+            // Re-read the LATEST participant state (from the server, not the local cache which may lag) and
+            // act on it. This advances the machine (e.g. COMPUTING -> UPLOADING) without replaying a stale
+            // snapshot, so each step runs exactly once.
+            if (pendingRecheck) {
+                pendingRecheck = false
+                try {
+                    const fresh = await getDocFromServer(participantRef)
+                    const fp = (fresh.data() as HandleData) || {}
+                    clog("handle: re-checking latest state", { status: fp.status, step: fp.contributionStep })
+                    void handle(fp)
+                } catch (err) {
+                    clog("handle: recheck failed", err instanceof Error ? err.message : String(err))
+                }
             }
         }
     }

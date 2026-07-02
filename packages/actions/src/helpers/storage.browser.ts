@@ -140,7 +140,11 @@ export const uploadPartsBrowser = async (
                 `Unable to upload chunk number ${i}. Please, terminate the current session and retry to resume from the latest uploaded chunk.`
             )
 
-        const etagChunk = { ETag: response.headers.get("etag") || undefined, PartNumber: partNumber }
+        const etag = response.headers.get("etag") || undefined
+        // If ETag is undefined here, the bucket CORS is not exposing the ETag header — multipart
+        // completion will then fail server-side (500). This log surfaces that precisely.
+        slog(`upload part ${partNumber} done`, `ETag=${etag ?? "MISSING (CORS not exposing ETag!)"}`)
+        const etagChunk = { ETag: etag, PartNumber: partNumber }
         uploadedChunks.push(etagChunk)
 
         // Temporary store uploaded chunk data to enable later resumable contribution (contribution only).
