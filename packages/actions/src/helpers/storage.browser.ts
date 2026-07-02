@@ -22,6 +22,18 @@ export type BlobChunkWithUrl = { partNumber: number; chunk: Blob; preSignedUrl: 
  * status is returned to the caller unchanged (so they can decide), and a persistent network error is
  * rethrown after the final attempt — it is never swallowed into a silent success.
  */
+// Verbose diagnostics for the storage transport (steps/status/errors only — no secrets).
+// eslint-disable-next-line no-console
+const slog = (stage: string, detail?: unknown) => console.log(detail === undefined ? `[storage] ${stage}` : `[storage] ${stage}:`, detail)
+const urlHost = (u: string) => {
+    try {
+        const p = new URL(u)
+        return `${p.host}${p.pathname}`
+    } catch {
+        return "(unparseable url)"
+    }
+}
+
 const fetchWithRetry = async (
     url: string,
     init: RequestInit,
@@ -31,11 +43,14 @@ const fetchWithRetry = async (
     // eslint-disable-next-line no-constant-condition
     for (;;) {
         try {
+            slog(`fetch ${init.method || "GET"} attempt ${attempt}`, urlHost(url))
             const res = await fetch(url, init)
+            slog(`fetch returned`, `status=${res.status} ok=${res.ok} type=${res.type}`)
             // Success, or a non-retryable status -> hand the Response back to the caller as-is.
             if (res.ok || ![429, 500, 502, 503, 504].includes(res.status) || attempt >= retries) return res
         } catch (err) {
-            // Transport-level failure. Rethrow once retries are exhausted; never return a fake success.
+            // Transport-level failure (this is where a COEP/CORS block on a cross-origin S3 request shows up).
+            slog(`fetch THREW (attempt ${attempt})`, err instanceof Error ? err.message : String(err))
             if (attempt >= retries) throw err
         }
         await new Promise((resolve) => {
@@ -54,11 +69,15 @@ export const downloadCeremonyArtifactToBytes = async (
     bucketName: string,
     storagePath: string
 ): Promise<Uint8Array> => {
+    slog("download: requesting presigned GET url", `${bucketName}/${storagePath}`)
     const url = await generateGetObjectPreSignedUrl(cloudFunctions, bucketName, storagePath)
+    slog("download: got presigned url", urlHost(url))
     const response = await fetchWithRetry(url, { method: "GET" })
     if (!response.ok)
         throw new Error(`Unable to download ${storagePath} from ${bucketName} (status ${response.status}).`)
-    return new Uint8Array(await response.arrayBuffer())
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    slog("download: complete", `${bytes.byteLength} bytes`)
+    return bytes
 }
 
 /**

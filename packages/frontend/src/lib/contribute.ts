@@ -31,6 +31,15 @@ const cf = functions as unknown as Functions
 const BUCKET_POSTFIX = process.env.NEXT_PUBLIC_CEREMONY_BUCKET_POSTFIX ?? ""
 const CHUNK_SIZE_MB = Number(process.env.NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB ?? "50")
 
+// Verbose diagnostics — logs only NON-SECRET facts (steps, sizes, timings, URLs, errors). No entropy
+// ever reaches this module, so nothing here can leak it.
+const clog = (stage: string, detail?: unknown) => {
+    // eslint-disable-next-line no-console
+    if (detail === undefined) console.log(`[contribute] ${stage}`)
+    // eslint-disable-next-line no-console
+    else console.log(`[contribute] ${stage}:`, detail)
+}
+
 // Canonical contribution-hash regex (source of truth: @p0tion/actions contribHashRegex). Held here and
 // passed to the worker by source so the worker stays a self-contained classic worker.
 const CONTRIB_HASH_REGEX = /Contribution.+Hash.+\s+.+\s+.+\s+.+\s+.+\s*/
@@ -55,16 +64,25 @@ type Circuit = { id: string; prefix: string; sequencePosition: number; completed
 // Entropy is generated and destroyed inside the worker; it never crosses back here.
 const computeInWorker = (lastZkeyBytes: ArrayBuffer, contributorId: string) =>
     new Promise<{ nextZkeyBytes: ArrayBuffer; contributionHash: string; computeTimeMs: number }>((resolve, reject) => {
+        clog("worker: creating /workers/contribute.worker.js")
         const worker = new Worker("/workers/contribute.worker.js") // classic worker, self-hosted snarkjs
         worker.onmessage = (e) => {
+            const d = e.data || {}
+            // Diagnostic log line from the worker — forward to console and keep waiting.
+            if (d.log !== undefined) {
+                clog(`worker → ${d.log}`)
+                return
+            }
             worker.terminate()
-            if (e.data?.ok) resolve(e.data)
-            else reject(new Error(e.data?.error || "Contribution computation failed."))
+            if (d.ok) resolve(d)
+            else reject(new Error(d.error || "Contribution computation failed."))
         }
         worker.onerror = (err) => {
             worker.terminate()
+            clog("worker onerror", err && err.message ? err.message : err)
             reject(new Error(err.message || "Worker error."))
         }
+        clog("worker: posting input", `${lastZkeyBytes.byteLength} bytes`)
         // Transfer the input buffer (not copied). The page's reference is detached after this call.
         worker.postMessage(
             {
@@ -104,8 +122,12 @@ export const startContribution = async (
     userId: string,
     onState: (u: ContributionStateUpdate) => void
 ): Promise<() => void> => {
+    clog("startContribution", { ceremonyId, ceremonyPrefix, userId, contributorId, bucketPostfix: BUCKET_POSTFIX, chunkMB: CHUNK_SIZE_MB })
+
     // Register / validate the participant (anti-sybil reputation check runs server-side on first sign-up).
+    clog("checkParticipantForCeremony: calling")
     await checkParticipantForCeremony(cf, ceremonyId)
+    clog("checkParticipantForCeremony: returned")
 
     // In-memory only — never persisted. Holds the PUBLIC zKey bytes across the per-step snapshot events.
     let downloadedZkey: ArrayBuffer | null = null
@@ -132,27 +154,37 @@ export const startContribution = async (
         const lastZkeyPath = getZkeyStorageFilePath(circuit.prefix, `${circuit.prefix}_${lastIndex}.zkey`)
         const nextZkeyPath = getZkeyStorageFilePath(circuit.prefix, `${circuit.prefix}_${nextIndex}.zkey`)
         const bucketName = getBucketName(ceremonyPrefix, BUCKET_POSTFIX)
+        clog("handle step", { step: p.contributionStep, circuitId: circuit.id, prefix: circuit.prefix, completedContributions: circuit.completedContributions, bucketName, lastZkeyPath, nextZkeyPath })
 
         inFlight = true
         try {
             switch (p.contributionStep) {
                 case "DOWNLOADING": {
                     onState({ step: "DOWNLOADING", message: "Downloading the latest contribution…" })
+                    clog("DOWNLOADING: fetching", lastZkeyPath)
+                    const t = performance.now()
                     const bytes = await downloadCeremonyArtifactToBytes(cf, bucketName, lastZkeyPath)
+                    clog("DOWNLOADING: done", `${bytes.byteLength} bytes in ${((performance.now() - t) / 1000).toFixed(1)}s`)
                     downloadedZkey = (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
                     await progressToNextContributionStep(cf, ceremonyId)
+                    clog("DOWNLOADING: progressed to next step")
                     break
                 }
                 case "COMPUTING": {
                     if (!downloadedZkey) {
                         // Resumed mid-cycle without the in-memory bytes (e.g. reload) — re-download.
+                        clog("COMPUTING: no in-memory zkey (resumed) — re-downloading", lastZkeyPath)
                         const bytes = await downloadCeremonyArtifactToBytes(cf, bucketName, lastZkeyPath)
+                        clog("COMPUTING: re-download done", `${bytes.byteLength} bytes`)
                         downloadedZkey = (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
                     }
                     onState({ step: "COMPUTING", message: "Computing your contribution (this can take a while)…" })
+                    clog("COMPUTING: handing off to worker")
                     const result = await computeInWorker(downloadedZkey!, contributorId)
+                    clog("COMPUTING: worker returned", `compute=${(result.computeTimeMs / 1000).toFixed(1)}s, out=${result.nextZkeyBytes.byteLength} bytes, hash=${result.contributionHash ? "present" : "MISSING"}`)
                     downloadedZkey = null // input consumed/transferred
                     contributedZkey = result.nextZkeyBytes
+                    clog("COMPUTING: storing hash + time")
                     await permanentlyStoreCurrentContributionTimeAndHash(
                         cf,
                         ceremonyId,
@@ -160,11 +192,13 @@ export const startContribution = async (
                         result.contributionHash
                     )
                     await progressToNextContributionStep(cf, ceremonyId)
+                    clog("COMPUTING: progressed to next step")
                     break
                 }
                 case "UPLOADING": {
                     if (!contributedZkey) throw new Error("No computed contribution to upload (session was interrupted).")
                     onState({ step: "UPLOADING", message: "Uploading your contribution…", uploadPercent: 0 })
+                    clog("UPLOADING: starting", `${contributedZkey.byteLength} bytes -> ${nextZkeyPath}`)
                     await multiPartUploadFromData(
                         cf,
                         bucketName,
@@ -174,14 +208,19 @@ export const startContribution = async (
                         ceremonyId,
                         // eslint-disable-next-line @typescript-eslint/no-explicit-any
                         (p as any).tempContributionData,
-                        (completed, total) => onState({ step: "UPLOADING", uploadPercent: Math.round((completed / total) * 100) })
+                        (completed, total) => {
+                            clog("UPLOADING: chunk", `${completed}/${total}`)
+                            onState({ step: "UPLOADING", uploadPercent: Math.round((completed / total) * 100) })
+                        }
                     )
                     contributedZkey = null
                     await progressToNextContributionStep(cf, ceremonyId)
+                    clog("UPLOADING: done, progressed to next step")
                     break
                 }
                 case "VERIFYING": {
                     // Server-side verification — nothing to do client-side; the snapshot will reflect the result.
+                    clog("VERIFYING: waiting for server-side verification")
                     onState({ step: "VERIFYING", message: "Your contribution is being verified by the coordinator…" })
                     break
                 }
@@ -189,6 +228,7 @@ export const startContribution = async (
                     break
             }
         } catch (err) {
+            clog("STEP FAILED", { step: p.contributionStep, error: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined })
             onState({ error: err instanceof Error ? err.message : String(err) })
         } finally {
             inFlight = false
@@ -197,6 +237,7 @@ export const startContribution = async (
 
     const unsub = onSnapshot(participantRef, async (snap) => {
         const p = (snap.data() as ContributionStateUpdate & { contributionStep?: string; contributionProgress?: number }) || {}
+        clog("participant snapshot", { status: p.status, step: p.contributionStep, circuitProgress: p.contributionProgress })
         onState({ status: p.status, step: p.contributionStep, circuitProgress: p.contributionProgress })
 
         // When the participant has finished all circuits, publish the attestation server-side.
