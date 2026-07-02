@@ -4,6 +4,7 @@ import {
     checkParticipantForCeremony,
     progressToNextContributionStep,
     progressToNextCircuitForContribution,
+    resumeContributionAfterTimeoutExpiration,
     permanentlyStoreCurrentContributionTimeAndHash,
     downloadCeremonyArtifactToBytes,
     multiPartUploadFromData,
@@ -135,6 +136,7 @@ export const startContribution = async (
     let contributedZkey: ArrayBuffer | null = null
     let inFlight = false // a step is currently being processed
     let pending: HandleData | null = null // latest snapshot that arrived while busy (coalesced to size 1)
+    let resuming = false // guard against double-calling the timeout-resume CF on repeated EXHUMED snapshots
 
     const participantRef = doc(db, `ceremonies/${ceremonyId}/participants`, userId)
 
@@ -280,7 +282,25 @@ export const startContribution = async (
             }
             return
         }
-        await handle(p as { status?: string; contributionStep?: string; contributionProgress?: number })
+
+        // Resume after a timeout: EXHUMED -> resumeContributionAfterTimeoutExpiration -> READY, then the
+        // backend's coordinateCeremonyParticipant moves READY -> CONTRIBUTING and the normal flow resumes.
+        if (p.status === "EXHUMED" && !resuming) {
+            resuming = true
+            clog("EXHUMED: resuming contribution after timeout expiration")
+            try {
+                await resumeContributionAfterTimeoutExpiration(cf, ceremonyId)
+                clog("EXHUMED: resume requested — waiting for READY -> CONTRIBUTING")
+            } catch (err) {
+                clog("EXHUMED resume failed", err instanceof Error ? err.message : String(err))
+                onState({ error: err instanceof Error ? err.message : String(err) })
+            } finally {
+                resuming = false
+            }
+            return
+        }
+
+        await handle(p as HandleData)
     })
 
     return unsub
