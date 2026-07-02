@@ -141,6 +141,8 @@ export const startContribution = async (
     let pendingRecheck = false // a snapshot arrived while busy; re-read the LATEST state when the step finishes
     let resuming = false // guard against double-calling the timeout-resume CF on repeated EXHUMED snapshots
     let verifyRequested = false // guard against double-calling verifyContribution while VERIFYING
+    let entering = false // guard against double-calling progressToNextCircuitForContribution
+    let attested = false // guard so the attestation is published only once
 
     const participantRef = doc(db, `ceremonies/${ceremonyId}/participants`, userId)
 
@@ -301,8 +303,9 @@ export const startContribution = async (
         clog("participant snapshot", { status: p.status, step: p.contributionStep, circuitProgress: p.contributionProgress })
         onState({ status: p.status, step: p.contributionStep, circuitProgress: p.contributionProgress })
 
-        // When the participant has finished all circuits, publish the attestation server-side.
-        if (p.status === "DONE" || p.status === "CONTRIBUTED") {
+        const publishOnce = async () => {
+            if (attested) return
+            attested = true
             onState({ status: p.status, step: p.contributionStep, message: "Contribution verified! Publishing your attestation…", uploadPercent: undefined })
             try {
                 const gistUrl = await publishAttestation(ceremonyId)
@@ -310,6 +313,33 @@ export const startContribution = async (
             } catch (err) {
                 // The contribution is complete and verified regardless; attestation publishing is optional.
                 onState({ message: "Contribution complete and verified. (Attestation publishing is unavailable.)", error: err instanceof Error ? err.message : String(err) })
+            }
+        }
+
+        // All circuits done -> publish the attestation server-side.
+        if (p.status === "DONE") {
+            await publishOnce()
+            return
+        }
+
+        // Finished a circuit (CONTRIBUTED). If more circuits remain, advance to the next one; if it was
+        // the last, publish the attestation (in case the backend doesn't also emit DONE).
+        if (p.status === "CONTRIBUTED") {
+            if (entering) return
+            entering = true
+            try {
+                const circuits = await loadCircuits(ceremonyId)
+                if ((p.contributionProgress ?? 0) < circuits.length) {
+                    clog("CONTRIBUTED: advancing to next circuit")
+                    await progressToNextCircuitForContribution(cf, ceremonyId)
+                } else {
+                    clog("CONTRIBUTED: all circuits done")
+                    await publishOnce()
+                }
+            } catch (err) {
+                onState({ error: err instanceof Error ? err.message : String(err) })
+            } finally {
+                entering = false
             }
             return
         }
@@ -327,6 +357,23 @@ export const startContribution = async (
                 onState({ error: err instanceof Error ? err.message : String(err) })
             } finally {
                 resuming = false
+            }
+            return
+        }
+
+        // Fresh contributor: WAITING with no contribution step and no circuit progress -> enter the first
+        // circuit (as the CLI does). The backend then advances the participant to CONTRIBUTING.
+        if (p.status === "WAITING" && !p.contributionStep && !p.contributionProgress && !entering) {
+            entering = true
+            clog("WAITING (fresh) -> entering first circuit via progressToNextCircuitForContribution")
+            try {
+                await progressToNextCircuitForContribution(cf, ceremonyId)
+                clog("entered circuit — waiting for CONTRIBUTING")
+            } catch (err) {
+                clog("progressToNextCircuitForContribution failed", err instanceof Error ? err.message : String(err))
+                onState({ error: err instanceof Error ? err.message : String(err) })
+            } finally {
+                entering = false
             }
             return
         }
