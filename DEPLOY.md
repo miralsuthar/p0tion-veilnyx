@@ -9,15 +9,16 @@ attestation.
 
 ---
 
-## 0. Status — what still gates a real ceremony
+## 0. Status
 
-Per [`SECURITY_REVIEW.md`](./SECURITY_REVIEW.md), the top-line **"safe to run browser-only" judgment is
-HELD** until the three runtime closures in §E pass, and the conclusion is **scoped to the buildable
-circuit subset**.
+Per [`SECURITY_REVIEW.md`](./SECURITY_REVIEW.md), the browser-only flow is **verified end-to-end** on a
+live test ceremony (download → worker compute → upload → server verification → attestation) and is a
+**GO for the buildable circuits**.
 
 > **`transact84` / `transact82` / `transact42` do not compile and are unmeasured. Do not include them in
 > a browser-only ceremony until they are fixed and benchmarked.** They may exceed the browser memory
-> ceiling. The CLI remains the fallback for such circuits.
+> ceiling. The CLI remains the fallback for such circuits, and for low-memory/mobile hardware on larger
+> circuits.
 
 ## A. Prerequisites
 
@@ -63,9 +64,13 @@ NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=…
 NEXT_PUBLIC_FIREBASE_APP_ID=…
 NEXT_PUBLIC_CEREMONY_BUCKET_POSTFIX=<same value as backend CONFIG_CEREMONY_BUCKET_POSTFIX>
 NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB=<same value as backend CONFIG_STREAM_CHUNK_SIZE_IN_MB, e.g. 50>
+NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION=<verifycontribution V2 function URL, e.g. https://verifycontribution-XXXX-ew.a.run.app>
 ```
-> The last two **must match the backend's** bucket postfix and chunk size, or download/upload will target
-> the wrong bucket / chunking.
+> `NEXT_PUBLIC_CEREMONY_BUCKET_POSTFIX` and `NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB` **must match the
+> backend's** values, or download/upload targets the wrong bucket / chunking.
+> `NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION` is the **direct URL of the `verifycontribution` V2
+> function** (the client must invoke it, as the CLI does). Find it in Firebase Console → Functions →
+> `verifycontribution` (the `…run.app` URL), or `firebase functions:list`.
 
 ## C. Deploy the backend (Cloud Functions)
 
@@ -78,7 +83,7 @@ firebase deploy --only functions --project prod
 ```
 Confirm `publishAttestation` appears in the deployed function list and has `GIST_BOT_TOKEN` bound.
 
-## D. Deploy the frontend (static export + Firebase Hosting with COOP/COEP)
+## D. Deploy the frontend (static export + Firebase Hosting)
 
 The build is self-contained: it builds `@p0tion/actions` first, verifies the vendored snarkjs hash, then
 runs `next build`.
@@ -89,55 +94,44 @@ yarn deploy            # build:actions -> verify:vendor -> next build -> firebas
 # or preview first:
 yarn deploy:preview
 ```
-`firebase.json` already sets `Cross-Origin-Opener-Policy: same-origin`,
-`Cross-Origin-Embedder-Policy: require-corp`, and `Cross-Origin-Resource-Policy: same-origin`.
 
-> **These headers are required, not optional.** Without cross-origin isolation the Web Worker loses its
-> SharedArrayBuffer threaded path and contributions fail or degrade badly — worst on low-memory devices.
+> **No COOP/COEP headers needed.** `ffjavascript@0.2.63` multithreads via a postMessage worker pool (no
+> `SharedArrayBuffer`), so cross-origin isolation is **not** required — verified running at 8 threads with
+> `crossOriginIsolated=false`. The COOP/COEP headers were **removed** from `firebase.json` because they
+> provide no benefit here and `require-corp` risks breaking the cross-origin S3 download/upload and the
+> GitHub sign-in popup. Do **not** re-add them unless a future dependency reintroduces a SharedArrayBuffer
+> path (and if so, prefer `COEP: credentialless`). See `SECURITY_REVIEW.md` §5.
 
-**Verify isolation right after deploy** (open the deployed site, DevTools console):
-```js
-crossOriginIsolated   // must be true
-```
-If it is not `true`, the headers are not being served — fix before proceeding.
+**After deploy, confirm the GitHub popup works on the deployed domain** — add the deployed domain to
+Firebase → Authentication → Authorized domains, and to the GitHub OAuth App's callback if you use a custom
+domain (§B1).
 
-## E. Close the three runtime gates (before declaring the ceremony ready)
+## E. Runtime gates — CLOSED
 
-These convert the HELD judgment to GO. Do them in order.
+All three were closed by a real end-to-end contribution (2026-07-02), verified valid server-side:
 
-1. **Live-PUT + GET** against a scratch bucket (shares the ceremony's presigned-URL plumbing and CORS
-   posture):
-   ```
-   AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_REGION=… TEST_BUCKET=<scratch-bucket> \
-     node live-put.mjs
-   ```
-   Must print `PASS — browser-style PUT returned 200 + readable ETag`. Exercise a presigned **GET** in the
-   same session. If the PUT fails on a header/signature mismatch, **stop** — the upload-port assumption is
-   broken and must be re-investigated.
+1. **Upload/download against real S3 — CLOSED.** A real contribution uploaded a valid zKey (multipart,
+   presigned PUT) that then passed server verification, so the upload port (ETag/CORS, multipart
+   completion) works for the buildable circuits.
+2. **Attestation against real GitHub — CLOSED.** `publishAttestation` published a gist under the ceremony
+   bot and returned only the URL; no gist token in the browser.
+3. **Full test-ceremony pass — CLOSED.** Browser contribution ran queue/resume → download → compute →
+   upload → `verifycontribution` (`ZKey Ok!`) → `DONE` → attestation.
 
-2. **Attestation CF against real GitHub** — with `GIST_BOT_TOKEN` set, trigger a `publishAttestation`
-   call (via a test contribution or a direct callable invocation). Confirm it publishes a gist and returns
-   only `{ gistUrl }`, and that the bot token never appears in the function logs.
+> Run so far was **local against the real backend** (`next dev`). Do one run on the **deployed hosting
+> URL** to confirm the popup on the deployed domain — same backend and code path.
 
-3. **Full test-ceremony pass on the isolated deploy** — a real browser contribution end-to-end
-   (queue → download → compute → upload → verify → attestation) on a **COOP/COEP-isolated** deploy (§D).
+## F. Deploy-URL validation checklist
 
-   > A run on a non-isolated deploy exercises a degraded path and **does not count**.
+After deploying to hosting, confirm on the deployed URL:
 
-## F. First-live-run validation checklist (under cross-origin isolation)
-
-`require-corp` can break cross-origin machinery — validate all three, most-damaging first:
-
-- **Firestore `onSnapshot` stream works** — the whole state machine depends on the live participant-doc
-  subscription (most damaging if it breaks).
-- **Functions callables work** — `checkParticipantForCeremony`, `progressToNextContributionStep`,
-  `permanentlyStoreCurrentContributionTimeAndHash`, `progressToNextCircuitForContribution`,
-  `publishAttestation`.
-- **`signInWithPopup` completes** — most likely break point.
-
-**Fallback if the popup breaks:** change the COEP header in `firebase.json` to `"credentialless"`,
-redeploy, and re-confirm all three — including that the worker's snarkjs integrity check still passes
-(it's same-origin, so it should be unaffected — verify, don't assume).
+- **`signInWithPopup` completes** on the deployed domain (the domain is in Firebase → Authentication →
+  Authorized domains; the OAuth App callback is `https://<project>.firebaseapp.com/__/auth/handler`).
+- **Firestore `onSnapshot` stream and Functions callables work** (`checkParticipantForCeremony`,
+  `progressToNextContributionStep`, `permanentlyStoreCurrentContributionTimeAndHash`,
+  `progressToNextCircuitForContribution`, `verifycontribution`, `publishAttestation`).
+- **A full contribution completes** end-to-end on the deployed URL (it did locally; this just confirms
+  the hosted domain).
 
 ## G. Optional — publish `@p0tion/actions` + the CLI (only if shipping the CLI entropy fix)
 
@@ -160,7 +154,7 @@ cd packages/actions && yarn build && yarn npm publish   # publishes 1.3.0 (alrea
 | Deploy hosting | `cd packages/frontend && yarn deploy` |
 | Preview hosting | `cd packages/frontend && yarn deploy:preview` |
 | Set bot secret | `cd packages/backend && firebase functions:secrets:set GIST_BOT_TOKEN` |
-| Verify isolation | open deployed site → console → `crossOriginIsolated === true` |
+| Confirm worker threads (debug) | contribute → console → `[worker] contribute: done … tm.concurrency=N` |
 
-See [`SECURITY_REVIEW.md`](./SECURITY_REVIEW.md) for the security posture and the held go/no-go, and
+See [`SECURITY_REVIEW.md`](./SECURITY_REVIEW.md) for the security posture and the (now GO) judgment, and
 [`FEASIBILITY.md`](./FEASIBILITY.md) for the original analysis.

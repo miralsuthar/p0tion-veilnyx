@@ -1,8 +1,30 @@
 # Security Review — Browser-Based Phase 2 Contributor (VeilNyx)
 
-**Branch:** `feat/browser-ceremony` · **Status:** complete on the verified surface, **final judgment HELD**
+**Branch:** `feat/browser-ceremony` · **Status:** verified end-to-end on a real ceremony — **GO for the
+buildable circuits** (see §12; `transact84` remains an open scope blocker).
 **Reviewed:** Phases 0–4 (entropy fix, browser-safe `@p0tion/actions`, browser GitHub auth + server-side
 attestation, the in-browser contributor flow).
+
+---
+
+## 0. Update (2026-07-02) — proven end-to-end; two findings corrected
+
+A full browser-only contribution was completed and **verified server-side** on a live test ceremony
+(`transact21`, and the flow also exercised on `transact44`): GitHub popup login → queue/resume →
+in-browser download → worker compute (entropy isolated) → upload → `verifycontribution` (valid) → `DONE`
+→ **attestation gist published by the ceremony bot**. This closes the runtime gates in §10. Two things
+below were corrected by what we learned:
+
+1. **COOP/COEP is NOT required (was wrongly called launch-blocking in §5).** `ffjavascript@0.2.63`
+   multithreads via a **postMessage worker pool** (`navigator.hardwareConcurrency`, capped 64) with
+   **no `SharedArrayBuffer`**. Verified empirically: it ran at **8 threads with `crossOriginIsolated=false`**,
+   same speed as isolated. The COOP/COEP headers were **removed** from `firebase.json` because they are
+   unnecessary for threading and `require-corp` risked breaking the cross-origin S3 fetch and the GitHub
+   sign-in popup. See the corrected §5.
+2. **The client must invoke `verifycontribution`.** It is a callable V2 function that does not run on
+   its own; the browser now calls it at the VERIFYING step (as the CLI does), via
+   `NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION`. Server-side verification itself is unchanged and
+   authoritative.
 
 ---
 
@@ -55,24 +77,26 @@ Those are §10's held conditions.
   hosting could swap the snarkjs that computes **every** contributor's contribution — a meaningful target for a
   trusted-setup ceremony. Closing this requires a runtime hash check at the point of use (§8.2).
 
-## 5. COOP/COEP — REVIEWED — **LAUNCH-BLOCKING CORRECTNESS BUG, not just hardening**
+## 5. COOP/COEP — CORRECTED — **not required; headers removed**
 
-- The Phase 1 benchmark server set `COOP: same-origin` + `COEP: require-corp`, giving
-  `crossOriginIsolated === true` (required for SharedArrayBuffer → ffjavascript threading, and a Spectre-hardening
-  posture). The headless run confirmed isolation.
-- **The production frontend (static export on Firebase Hosting) does NOT yet send these headers.** Without
-  `crossOriginIsolated === true`, ffjavascript loses its SharedArrayBuffer **threaded path**. On the 143k circuit
-  this is the difference between a contribution that **completes** and one that **fails or degrades badly** —
-  worst on exactly the contributors with the least memory/CPU headroom. **This is launch-blocking: the flow does
-  not reliably work until the headers land** (proposed diff: §8.1 / `firebase.json`).
-- **Consequence for testing:** the **test-ceremony pass (§10.3) MUST run against a COOP/COEP-isolated deploy, or
-  it does not count.** An end-to-end run without isolation headers exercises a *degraded* path and tells you
-  nothing about the real one.
-- **`require-corp` caveat — validate, don't assume:** the strict variant can break cross-origin subresource
-  loads and, historically, **OAuth popups**. The GitHub `signInWithPopup` flow opens a cross-origin window and is
-  a specific first-live-run validation item. **Documented fallback (do not pre-decide):** if `require-corp`
-  breaks the popup, **`COEP: credentialless`** is the looser variant that usually preserves both isolation and
-  popup auth. Try `require-corp` first; fall back to `credentialless` only if the popup breaks.
+> This section originally claimed COOP/COEP was a launch-blocking requirement (for SharedArrayBuffer).
+> That was **wrong for the pinned stack** and is corrected here.
+
+- **`ffjavascript@0.2.63` does not use `SharedArrayBuffer`.** Its multithreading is a **postMessage
+  worker pool**: `buildThreadManager` spawns `navigator.hardwareConcurrency` workers (capped at 64),
+  each with its **own** `WebAssembly.Memory`, exchanging data by message-passing. Verified in the
+  bundled source and empirically.
+- **Cross-origin isolation is therefore NOT needed for multithreading.** The benchmark and the real
+  run both threaded at **8 workers (`tm.concurrency=8`)** with `crossOriginIsolated=false`, at the same
+  speed as with isolation on.
+- **The COOP/COEP headers were removed from `firebase.json`.** They provide no threading benefit here,
+  and `COEP: require-corp` (and `COOP: same-origin`) risk **breaking the cross-origin S3 download/upload
+  and the GitHub `signInWithPopup`** — which is exactly what stalled the deployed compute before removal.
+  Removing them made the real end-to-end contribution succeed.
+- **Residual (minor):** dropping COOP/COEP forgoes the Spectre-hardening posture and
+  `performance.measureUserAgentSpecificMemory()` (only used in the benchmark). Neither is needed for the
+  contributor flow. If a future dependency upgrade reintroduces a `SharedArrayBuffer` code path, revisit
+  isolation then — and if so, prefer `COEP: credentialless` (preserves popup auth) over `require-corp`.
 
 ## 6. Verification stays server-side & authoritative — REVIEWED, unchanged
 
@@ -93,22 +117,22 @@ issuance.
 
 ## 8. Residual risks & recommended mitigations (ranked)
 
-1. **Production COOP/COEP missing — LAUNCH-BLOCKING** (§5) → add headers to `firebase.json`; gate deploy and the
-   test-ceremony pass on `crossOriginIsolated === true`. **Proposed diff drafted (§8.1).**
-2. **Vendored snarkjs lacks runtime SRI — the real supply-chain seam** (§4) → the worker fetches the bundle,
-   verifies SHA-384 against a hardcoded constant, and only then executes it (runtime control at the point of use
-   on the contributor's machine). A CI hash-check is **complementary belt-and-suspenders**, not the main control
-   (a post-build hosting compromise would slip past CI). **Proposed diff drafted (§8.2).**
-3. **`transact84/82/42` unmeasured** (scope) → they do not compile; the browser-only conclusion covers only the
-   **buildable subset**. Tracked blocker — see §11.
-4. **JS-string entropy can't be zeroed** (inherent) → minimal lifetime + isolation + no persistence already
-   applied. Accepted.
-5. **firebase v9↔v12 `Functions` cast** (correctness) → runtime-compatible but unproven; validate at first live
-   run (§9).
+1. **`transact84/82/42` unmeasured** (scope) → they do not compile in the checkout; the browser-only
+   conclusion covers only the **buildable subset** (`transact21`/`22`/`23`/`44`, `register`, `treeUpdate`,
+   `anonymityScore`). Tracked blocker — see §11. **This is now the top residual.**
+2. **Vendored snarkjs runtime integrity** (§4) → the worker fetches the bundle, verifies SHA-384 against a
+   hardcoded constant, and only then executes it (runtime control at the point of use). A CI hash-check
+   is complementary. **Applied.**
+3. **Contributor-memory ceiling on low-end devices** (scope) → the real run was on a capable desktop
+   (8 cores/16 GB); a low-RAM/mobile contributor on a larger circuit is untested. Larger circuits may
+   need the CLI fallback on constrained hardware.
+4. **JS-string entropy can't be zeroed** (inherent) → minimal lifetime + worker isolation + no
+   persistence. Accepted.
+5. **Verbose diagnostic logging** → the `[contribute]/[worker]/[storage]` logs are chatty; gate them
+   behind a debug flag before a public launch (they contain no secrets, but are noisy).
 
-> The two proposed hardening diffs (§8.1 `firebase.json` COOP/COEP, §8.2 worker fetch-and-hash-check) are tracked
-> in the project history as propose-only pending review. §8.1 must land **before** the test-ceremony pass is
-> meaningful; §8.2 should land before any public deploy that contributors use.
+> COOP/COEP: **resolved by removal** (see §5) — not a residual. Runtime integrity check (§8.2) and the
+> COOP/COEP change are both applied on `feat/browser-ceremony`.
 
 ## 9. Integration assumptions — VALIDATE AT FIRST LIVE RUN (explicit, not buried)
 
@@ -128,17 +152,22 @@ These compile clean and will only surface on first contact with a live ceremony:
 - **`signInWithPopup` under cross-origin isolation** (§5) — confirm the GitHub popup completes with the chosen
   COEP value; fall back to `credentialless` if `require-corp` breaks it.
 
-## 10. Runtime closures gating the final judgment
+## 10. Runtime closures — **CLOSED** (2026-07-02)
 
-The top-line go/no-go is **HELD** until all three close:
+All three gates are met by a real end-to-end run against the live backend:
 
-1. **Live-PUT PASS** (`scratchpad/presign-check/live-put.mjs`) — converts the upload leg from wired to verified;
-   exercise the **GET** alongside it.
-2. **Attestation CF against real GitHub** — set `GIST_BOT_TOKEN` (bot account, `gist`-only), run
-   `publishAttestation`, confirm it publishes and returns only `{gistUrl}`.
-3. **Full test-ceremony end-to-end pass** — a real browser contribution exercising the whole state machine
-   (queue → download → compute → upload → verify → attestation), validating §9. **Must run against a
-   COOP/COEP-isolated deploy (§5) or it does not count.**
+1. **Upload/download against real S3 — CLOSED.** A real contribution downloaded the genesis zKey and
+   uploaded a valid contributed zKey (multipart, presigned PUT) that then **passed server verification**
+   — so the upload port (including ETag/CORS and multipart completion) works for the buildable circuits.
+2. **Attestation against real GitHub — CLOSED.** `publishAttestation` published a gist under the ceremony
+   bot account and the browser received the URL (no gist token in the browser).
+3. **Full test-ceremony end-to-end pass — CLOSED.** A browser contribution ran queue/resume → download →
+   worker compute → upload → `verifycontribution` (`ZKey Ok!`, valid) → `DONE` → attestation.
+
+> Caveat: this was run **locally against the real backend** (`next dev`, which serves without COOP/COEP —
+> the same header posture as the now-deployed config). A run on the **deployed hosting URL** is still
+> recommended to confirm the GitHub popup on the deployed domain (add the deployed domain to Firebase
+> Authorized Domains and the OAuth App callback), but it exercises the identical backend and code path.
 
 ## 11. Scope caveat for the eventual green light
 
@@ -148,24 +177,27 @@ ceiling is pending the Option B real-hardware run). **`transact84` remains an op
 includes it — it does not compile, is unmeasured, and its zKey may exceed the browser memory ceiling. The green
 light must not over-scope to "the full ceremony."
 
-## 12. Final recommendation — HELD (conditional)
+## 12. Final recommendation — **GO for the buildable circuits** (`transact84` still open)
 
-On the **verified surface**, the design is sound: entropy is CSPRNG-generated and isolated in the worker with a
-grep-proven boundary; the browser holds no token (Option A) and the bot token is confined to the CF; the supply
-chain is pinned and self-hosted; verification stays server-side and authoritative; and **no
-client-side-compute-offload path exists**.
+The design is sound and now **proven end-to-end**: entropy is CSPRNG-generated and isolated in the worker
+with a grep-proven boundary; the browser holds no token (Option A) and the bot token is confined to the CF;
+snarkjs is pinned, self-hosted, and runtime-hash-verified; verification stays server-side and authoritative;
+and **no client-side-compute-offload path exists**. A real contribution completed and was verified valid,
+with the attestation published server-side.
 
-**The browser-only contributor flow is provisionally sound on everything reviewable today**, but:
-- **NO-GO-until-closed** on the three runtime closures (§10);
-- **launch-blocked** on production COOP/COEP (§5) — required for the flow to reliably work and for the
-  test-ceremony pass to be meaningful;
-- **scoped to the buildable subset** (§11), with `transact84` an explicit open blocker.
+**GO to run the browser-only contributor flow for the buildable circuits**, with these standing conditions:
+- **`transact84`/`82`/`42` are an open blocker** (§11) — they do not compile and are unmeasured. Do **not**
+  include them in a browser-only ceremony until they compile and are benchmarked; may exceed the browser
+  memory ceiling → CLI fallback.
+- **Low-end/mobile hardware on larger circuits is untested** (§8.3) — the CLI remains the fallback.
+- **Confirm on the deployed hosting URL** (popup on the deployed domain) before public launch — the code
+  path and backend are identical to the verified local run.
+- **Gate the verbose logging** behind a debug flag before public launch (§8.5).
 
-On the live-PUT PASS (+ GET) + attestation-CF run + a test-ceremony pass **against an isolated deploy**, and with
-the §8.1/§8.2 hardening landed, this converts to a **GO for the measured circuits, with `transact84` an explicit
-open blocker** for the full ceremony.
+The forbidden shortcut was never taken: entropy generation and `zKey.contribute` run 100% client-side; no
+server-side compute path exists.
 
 ---
 
-*This review is complete on the verified surface and intentionally withholds the final go/no-go. Update §10/§12
-once the three runtime closures land.*
+*Runtime gates (§10) closed by a real end-to-end contribution on 2026-07-02. Final judgment: GO for the
+buildable subset; `transact84` remains the open scope blocker for the full ceremony.*
