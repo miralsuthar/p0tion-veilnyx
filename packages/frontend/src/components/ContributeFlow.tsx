@@ -2,8 +2,20 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { User } from "firebase/auth"
-import { signInWithGitHub, logout } from "../lib/auth"
+import { signInWithGitHub, logout, onAuthChange } from "../lib/auth"
 import { startContribution, type ContributionStateUpdate } from "../lib/contribute"
+
+// Turn a Firebase auth error into a friendly, actionable message.
+const friendlyAuthError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code ?? ""
+    if (code === "auth/popup-closed-by-user") return "Sign-in was cancelled (popup closed). Please try again."
+    if (code === "auth/cancelled-popup-request") return "" // harmless: another popup superseded this one
+    if (code === "auth/popup-blocked") return "Your browser blocked the sign-in popup. Allow popups for this site and try again."
+    if (code === "auth/network-request-failed") return "Network error during sign-in. Check your connection and try again."
+    if (code === "auth/account-exists-with-different-credential")
+        return "This GitHub account is linked to a different sign-in method."
+    return err instanceof Error ? err.message : String(err)
+}
 
 // In-browser contribution UI. No terminal, no install: sign in with GitHub, join the queue, and the
 // browser runs the download -> compute -> upload -> attestation cycle. The entropy and the
@@ -15,22 +27,43 @@ export default function ContributeFlow({ ceremonyId, ceremonyPrefix }: Props) {
     const [user, setUser] = useState<User | null>(null)
     const [state, setState] = useState<ContributionStateUpdate>({})
     const [running, setRunning] = useState(false)
+    const [signingIn, setSigningIn] = useState(false)
     const unsubRef = useRef<(() => void) | null>(null)
 
-    useEffect(() => () => unsubRef.current?.(), [])
+    // Drive the UI from Firebase's real auth state so it can never get out of sync with the session.
+    useEffect(() => {
+        const unsubAuth = onAuthChange((u) => {
+            setUser(u)
+            if (!u) {
+                // Signed out (locally or by session loss): stop any running contribution and reset.
+                unsubRef.current?.()
+                unsubRef.current = null
+                setRunning(false)
+            }
+        })
+        return () => {
+            unsubAuth()
+            unsubRef.current?.()
+        }
+    }, [])
 
     const onSignIn = async () => {
+        setState({})
+        setSigningIn(true)
         try {
-            const u = await signInWithGitHub() // identity only; no gist scope; inMemoryPersistence
-            setUser(u)
+            await signInWithGitHub() // identity only; no gist scope; inMemoryPersistence. onAuthChange sets user.
         } catch (err) {
-            setState({ error: err instanceof Error ? err.message : String(err) })
+            const msg = friendlyAuthError(err)
+            if (msg) setState({ error: msg })
+        } finally {
+            setSigningIn(false)
         }
     }
 
     const onStart = async () => {
         if (!user) return
         setRunning(true)
+        setState({})
         try {
             const contributorId = `${user.displayName ?? "anonymous"}-${user.providerData[0]?.uid ?? user.uid}`
             unsubRef.current = await startContribution(
@@ -49,10 +82,9 @@ export default function ContributeFlow({ ceremonyId, ceremonyPrefix }: Props) {
     const onSignOut = async () => {
         unsubRef.current?.()
         unsubRef.current = null
-        await logout()
-        setUser(null)
         setRunning(false)
         setState({})
+        await logout() // onAuthChange will set user -> null
     }
 
     return (
@@ -65,16 +97,20 @@ export default function ContributeFlow({ ceremonyId, ceremonyPrefix }: Props) {
             {!user ? (
                 <button
                     onClick={onSignIn}
-                    className="mt-4 rounded bg-white px-4 py-2 font-medium text-black hover:bg-gray-200"
+                    disabled={signingIn}
+                    className="mt-4 rounded bg-white px-4 py-2 font-medium text-black hover:bg-gray-200 disabled:opacity-60"
                 >
-                    Sign in with GitHub
+                    {signingIn ? "Signing in…" : "Sign in with GitHub"}
                 </button>
             ) : (
                 <div className="mt-4 space-y-3">
                     <div className="text-sm text-dark-text-secondary">
                         Signed in as <span className="text-white">{user.displayName ?? user.uid}</span>
-                        <button onClick={onSignOut} className="ml-3 underline hover:text-white">
-                            sign out
+                        <button
+                            onClick={onSignOut}
+                            className="ml-3 rounded border border-dark-border px-2 py-0.5 text-white hover:bg-dark-border"
+                        >
+                            Sign out
                         </button>
                     </div>
 

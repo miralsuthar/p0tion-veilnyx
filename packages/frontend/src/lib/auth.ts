@@ -5,6 +5,7 @@ import {
     signOut,
     setPersistence,
     inMemoryPersistence,
+    onAuthStateChanged,
     type User
 } from "firebase/auth"
 import { app } from "./firebase"
@@ -26,20 +27,40 @@ import { app } from "./firebase"
 
 /**
  * Sign in with GitHub via a Firebase popup, requesting identity only (no gist scope).
+ * Clears any stale/partial session first so a previous sign-in can't break this one.
  * @returns <Promise<User>> - the authenticated Firebase user.
  */
 export const signInWithGitHub = async (): Promise<User> => {
     const auth = getAuth(app)
     // Do not persist the Firebase session to IndexedDB; strict posture for a one-shot contributor.
     await setPersistence(auth, inMemoryPersistence)
+    // Clean slate: a leftover session from a previous attempt causes the next sign-in to error.
+    if (auth.currentUser) {
+        try {
+            await signOut(auth)
+        } catch {
+            /* best effort */
+        }
+    }
     const provider = new GithubAuthProvider() // identity only — no scopes added
     const result = await signInWithPopup(auth, provider)
     return result.user
 }
 
 /**
- * Sign the current user out.
+ * Sign the current user out (best effort — never throws).
  */
 export const logout = async (): Promise<void> => {
-    await signOut(getAuth(app))
+    try {
+        await signOut(getAuth(app))
+    } catch {
+        /* best effort */
+    }
 }
+
+/**
+ * Subscribe to Firebase auth state. Use this to drive the UI so it always reflects the real session.
+ * @returns the unsubscribe function.
+ */
+export const onAuthChange = (cb: (user: User | null) => void): (() => void) =>
+    onAuthStateChanged(getAuth(app), cb)
