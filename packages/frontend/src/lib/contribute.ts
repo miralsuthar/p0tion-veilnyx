@@ -59,6 +59,7 @@ export type ContributionStateUpdate = {
 }
 
 type Circuit = { id: string; prefix: string; sequencePosition: number; completedContributions: number }
+type HandleData = { status?: string; contributionStep?: string; contributionProgress?: number; tempContributionData?: unknown }
 
 // Run the entropy + compute step in the worker. Returns the PUBLIC output bytes + the contribution hash.
 // Entropy is generated and destroyed inside the worker; it never crosses back here.
@@ -132,17 +133,21 @@ export const startContribution = async (
     // In-memory only — never persisted. Holds the PUBLIC zKey bytes across the per-step snapshot events.
     let downloadedZkey: ArrayBuffer | null = null
     let contributedZkey: ArrayBuffer | null = null
-    let inFlight = false // guard against re-entrant snapshot handling of the same step
+    let inFlight = false // a step is currently being processed
+    let pending: HandleData | null = null // latest snapshot that arrived while busy (coalesced to size 1)
 
     const participantRef = doc(db, `ceremonies/${ceremonyId}/participants`, userId)
 
-    const handle = async (p: {
-        status?: string
-        contributionStep?: string
-        contributionProgress?: number
-        tempContributionData?: unknown
-    }) => {
-        if (inFlight) return
+    const handle = async (p: HandleData) => {
+        // If a step is already running, remember the LATEST snapshot and process it when the step finishes.
+        // Critical: progressToNextContributionStep is called INSIDE a step and advances the participant doc,
+        // which fires the next snapshot while we are still inFlight. Without coalescing, that next step is
+        // dropped and the machine stalls one step in (e.g. it computes, then sits at UPLOADING forever).
+        if (inFlight) {
+            pending = p
+            clog("handle: busy — queued latest snapshot", { step: p.contributionStep })
+            return
+        }
         if (p.status !== "CONTRIBUTING") return
 
         const circuits = await loadCircuits(ceremonyId)
@@ -196,7 +201,23 @@ export const startContribution = async (
                     break
                 }
                 case "UPLOADING": {
-                    if (!contributedZkey) throw new Error("No computed contribution to upload (session was interrupted).")
+                    // Prefer resuming the server-side partial multipart upload (tempContributionData).
+                    let resumeData = p.tempContributionData
+                    if (!contributedZkey) {
+                        // Resumed at UPLOADING without the in-memory bytes (reload/timeout). The computed
+                        // zKey and its entropy are gone and cannot be recovered, so regenerate a fresh
+                        // contribution and upload that. The partial multipart can't be reused (different
+                        // bytes), so start a fresh one. The server recomputes the authoritative hash during
+                        // verification, so the earlier stored hash being stale is only cosmetic.
+                        clog("UPLOADING: no in-memory contribution (resumed) — re-downloading + re-computing fresh")
+                        const bytes = await downloadCeremonyArtifactToBytes(cf, bucketName, lastZkeyPath)
+                        const result = await computeInWorker(
+                            bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+                            contributorId
+                        )
+                        contributedZkey = result.nextZkeyBytes
+                        resumeData = undefined // fresh bytes -> fresh multipart upload
+                    }
                     onState({ step: "UPLOADING", message: "Uploading your contribution…", uploadPercent: 0 })
                     clog("UPLOADING: starting", `${contributedZkey.byteLength} bytes -> ${nextZkeyPath}`)
                     await multiPartUploadFromData(
@@ -207,7 +228,7 @@ export const startContribution = async (
                         CHUNK_SIZE_MB,
                         ceremonyId,
                         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                        (p as any).tempContributionData,
+                        resumeData as any,
                         (completed, total) => {
                             clog("UPLOADING: chunk", `${completed}/${total}`)
                             onState({ step: "UPLOADING", uploadPercent: Math.round((completed / total) * 100) })
@@ -232,6 +253,15 @@ export const startContribution = async (
             onState({ error: err instanceof Error ? err.message : String(err) })
         } finally {
             inFlight = false
+            // Process the most recent snapshot that arrived while this step was running (typically the
+            // NEXT step, produced by our own progressToNextContributionStep). This is what keeps the
+            // state machine advancing instead of stalling one step behind.
+            if (pending) {
+                const next = pending
+                pending = null
+                clog("handle: processing queued snapshot", { step: next.contributionStep })
+                void handle(next)
+            }
         }
     }
 
