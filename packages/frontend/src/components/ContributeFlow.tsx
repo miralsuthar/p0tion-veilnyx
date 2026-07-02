@@ -61,7 +61,10 @@ export default function ContributeFlow({ ceremonyId, ceremonyPrefix }: Props) {
     }
 
     const onStart = async () => {
-        if (!user) return
+        if (!user || running) return // don't start a second concurrent runner
+        // Tear down any previous runner first (defends against duplicate subscriptions after a hot-reload).
+        unsubRef.current?.()
+        unsubRef.current = null
         setRunning(true)
         setState({})
         try {

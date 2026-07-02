@@ -115,6 +115,12 @@ const loadCircuits = async (ceremonyId: string): Promise<Circuit[]> => {
         .sort((a, b) => a.sequencePosition - b.sequencePosition)
 }
 
+// Only ONE contribution runner (participant onSnapshot subscription) may be active at a time. A second
+// concurrent runner (e.g. a leftover subscription after a dev hot-reload, or a double-click) drives a
+// duplicate state machine and causes spurious step failures (e.g. temporaryStore 400 when the participant
+// has already advanced). Starting a new run tears down the previous one.
+let activeUnsub: (() => void) | null = null
+
 /**
  * Start the in-browser contribution. Subscribes to the participant document and drives the
  * DOWNLOADING -> COMPUTING -> UPLOADING -> VERIFYING state machine per circuit, then publishes the
@@ -128,6 +134,13 @@ export const startContribution = async (
     onState: (u: ContributionStateUpdate) => void
 ): Promise<() => void> => {
     clog("startContribution", { ceremonyId, ceremonyPrefix, userId, contributorId, bucketPostfix: BUCKET_POSTFIX, chunkMB: CHUNK_SIZE_MB })
+
+    // Tear down any previous runner so only one participant subscription is ever active.
+    if (activeUnsub) {
+        clog("startContribution: tearing down a previous runner")
+        activeUnsub()
+        activeUnsub = null
+    }
 
     // Register / validate the participant (anti-sybil reputation check runs server-side on first sign-up).
     clog("checkParticipantForCeremony: calling")
@@ -381,7 +394,12 @@ export const startContribution = async (
         await handle(p as HandleData)
     })
 
-    return unsub
+    const stop = () => {
+        unsub()
+        if (activeUnsub === stop) activeUnsub = null
+    }
+    activeUnsub = stop
+    return stop
 }
 
 // Re-export to advance circuits where the UI needs it (used when a circuit completes and more remain).
