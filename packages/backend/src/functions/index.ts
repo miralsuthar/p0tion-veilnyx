@@ -15,6 +15,7 @@ export {
     temporaryStoreCurrentContributionMultiPartUploadId,
     temporaryStoreCurrentContributionUploadedChunkData,
     progressToNextCircuitForContribution,
+    restartCurrentCircuitContribution,
     checkAndPrepareCoordinatorForFinalization
 } from "./participant"
 export {

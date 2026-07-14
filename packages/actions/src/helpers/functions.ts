@@ -71,6 +71,19 @@ export const resumeContributionAfterTimeoutExpiration = async (
 }
 
 /**
+ * Restart the current circuit contribution from DOWNLOADING after the ceremony chain has moved ahead.
+ * @param functions <Functions> - the Firebase cloud functions object instance.
+ * @param ceremonyId <string> - the unique identifier of the ceremony.
+ */
+export const restartCurrentCircuitContribution = async (functions: Functions, ceremonyId: string): Promise<void> => {
+    const cf = httpsCallable(functions, commonTerms.cloudFunctionsNames.restartCurrentCircuitContribution)
+
+    await cf({
+        ceremonyId
+    })
+}
+
+/**
  * Make a request to create a new AWS S3 bucket for a ceremony.
  * @param functions <Functions> - the Firebase cloud functions object instance.
  * @param bucketName <string> - the name of the ceremony bucket.

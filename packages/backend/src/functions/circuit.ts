@@ -942,7 +942,7 @@ export const refreshParticipantAfterContributionVerification = functionsV1
         if (!createdContribution.data()) logAndThrowError(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA)
 
         // Extract data.
-        const { participantId } = createdContribution.data()!
+        const { participantId, valid } = createdContribution.data()!
 
         // Get documents from derived paths.
         const circuits = await getCeremonyCircuits(ceremonyId)
@@ -969,15 +969,40 @@ export const refreshParticipantAfterContributionVerification = functionsV1
         })
 
         // Check if the participant is not the coordinator trying to finalize the ceremony.
-        if (!isFinalizing)
-            batch.update(participantDoc.ref, {
-                // - DONE = provided a contribution for every circuit
-                // - CONTRIBUTED = some contribution still missing.
-                status:
-                    contributionProgress + 1 > circuits.length ? ParticipantStatus.DONE : ParticipantStatus.CONTRIBUTED,
-                contributionStep: ParticipantContributionStep.COMPLETED,
-                tempContributionData: FieldValue.delete()
-            })
+        if (!isFinalizing) {
+            if (valid) {
+                batch.update(participantDoc.ref, {
+                    // - DONE = provided a contribution for every circuit
+                    // - CONTRIBUTED = some contribution still missing.
+                    status:
+                        contributionProgress + 1 > circuits.length
+                            ? ParticipantStatus.DONE
+                            : ParticipantStatus.CONTRIBUTED,
+                    contributionStep: ParticipantContributionStep.COMPLETED,
+                    tempContributionData: FieldValue.delete()
+                })
+            } else {
+                // Invalid contribution (e.g. built on a stale parent zkey) — retry from the latest chain head.
+                const updatedContributions = [...contributions]
+                const staleContributionIndex = updatedContributions.findIndex(
+                    (participantContribution: Contribution) =>
+                        !!participantContribution.hash &&
+                        !!participantContribution.computationTime &&
+                        participantContribution.doc === createdContribution.id
+                )
+
+                if (staleContributionIndex >= 0) updatedContributions.splice(staleContributionIndex, 1)
+
+                batch.update(participantDoc.ref, {
+                    status: ParticipantStatus.CONTRIBUTING,
+                    contributionStep: ParticipantContributionStep.DOWNLOADING,
+                    contributions: updatedContributions,
+                    contributionStartedAt: getCurrentServerTimestampInMillis(),
+                    verificationStartedAt: FieldValue.delete(),
+                    tempContributionData: FieldValue.delete()
+                })
+            }
+        }
 
         // nb. valid both for participant or coordinator (finalizing).
         batch.update(participantDoc.ref, {

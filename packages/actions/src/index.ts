@@ -77,6 +77,7 @@ export {
     checkParticipantForCeremony,
     progressToNextCircuitForContribution,
     resumeContributionAfterTimeoutExpiration,
+    restartCurrentCircuitContribution,
     createS3Bucket,
     generateGetObjectPreSignedUrl,
     progressToNextContributionStep,

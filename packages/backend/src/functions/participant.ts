@@ -6,6 +6,7 @@ import {
     CeremonyState,
     ParticipantStatus,
     ParticipantContributionStep,
+    Contribution,
     getParticipantsCollectionPath,
     commonTerms
 } from "@p0tion/actions"
@@ -166,6 +167,71 @@ export const checkParticipantForCeremony = functions
 
         // Action (1.D).
         return true
+    })
+
+/**
+ * Restart the in-progress circuit contribution from DOWNLOADING after the ceremony chain has moved ahead.
+ * @dev Clears stale in-memory resume data and any unverified contribution hash so the participant can
+ * download the latest zkey and try again without blocking the queue or requiring a new ceremony.
+ */
+export const restartCurrentCircuitContribution = functions
+    .region("europe-west1")
+    .runWith({
+        memory: "1GB"
+    })
+    .https.onCall(async (data: { ceremonyId: string }, context: functions.https.CallableContext): Promise<void> => {
+        if (!context.auth || (!context.auth.token.participant && !context.auth.token.coordinator))
+            logAndThrowError(SPECIFIC_ERRORS.SE_AUTH_NO_CURRENT_AUTH_USER)
+
+        if (!data.ceremonyId) logAndThrowError(COMMON_ERRORS.CM_MISSING_OR_WRONG_INPUT_DATA)
+
+        const { ceremonyId } = data
+        const userId = context.auth?.uid
+
+        const ceremonyDoc = await getDocumentById(commonTerms.collections.ceremonies.name, ceremonyId)
+        const participantDoc = await getDocumentById(getParticipantsCollectionPath(ceremonyId), userId!)
+
+        if (!ceremonyDoc.data() || !participantDoc.data()) logAndThrowError(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA)
+
+        const { state } = ceremonyDoc.data()!
+        const { status, contributionStep, contributions } = participantDoc.data()!
+
+        if (state !== CeremonyState.OPENED) logAndThrowError(SPECIFIC_ERRORS.SE_PARTICIPANT_CEREMONY_NOT_OPENED)
+
+        if (status !== ParticipantStatus.CONTRIBUTING)
+            logAndThrowError(SPECIFIC_ERRORS.SE_CONTRIBUTE_CANNOT_RESTART_STALE_CONTRIBUTION)
+
+        const restartableSteps = [
+            ParticipantContributionStep.DOWNLOADING,
+            ParticipantContributionStep.COMPUTING,
+            ParticipantContributionStep.UPLOADING,
+            ParticipantContributionStep.VERIFYING
+        ]
+
+        if (!contributionStep || !restartableSteps.includes(contributionStep))
+            logAndThrowError(SPECIFIC_ERRORS.SE_CONTRIBUTE_CANNOT_RESTART_STALE_CONTRIBUTION)
+
+        const updatedContributions = [...contributions]
+        const staleContributionIndex = updatedContributions.findIndex(
+            (contribution: Contribution) =>
+                !!contribution.hash && !!contribution.computationTime && !contribution.doc
+        )
+
+        if (staleContributionIndex >= 0) updatedContributions.splice(staleContributionIndex, 1)
+
+        await participantDoc.ref.update({
+            contributions: updatedContributions,
+            contributionStep: ParticipantContributionStep.DOWNLOADING,
+            contributionStartedAt: getCurrentServerTimestampInMillis(),
+            verificationStartedAt: FieldValue.delete(),
+            tempContributionData: FieldValue.delete(),
+            lastUpdated: getCurrentServerTimestampInMillis()
+        })
+
+        printLog(
+            `Participant ${userId} restarted circuit contribution from DOWNLOADING (ceremony ${ceremonyId})`,
+            LogLevel.DEBUG
+        )
     })
 
 /**

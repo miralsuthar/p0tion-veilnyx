@@ -139,6 +139,11 @@ export const SPECIFIC_ERRORS = {
         "Unable to progress to next circuit for contribution",
         "In order to progress for the contribution the participant must have just been registered for the ceremony or have just finished a contribution."
     ),
+    SE_CONTRIBUTE_CANNOT_RESTART_STALE_CONTRIBUTION: makeError(
+        "failed-precondition",
+        "Unable to restart the current circuit contribution.",
+        "The participant must be actively contributing (downloading, computing, uploading, or verifying) to restart from the latest zkey."
+    ),
     SE_PARTICIPANT_CEREMONY_NOT_OPENED: makeError(
         "failed-precondition",
         "Unable to progress to next contribution step.",

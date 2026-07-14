@@ -1,6 +1,7 @@
 import * as functions from "firebase-functions"
 import admin from "firebase-admin"
 import dotenv from "dotenv"
+import { FieldValue } from "firebase-admin/firestore"
 import {
     CeremonyTimeoutType,
     getParticipantsCollectionPath,
@@ -128,7 +129,7 @@ export const checkAndRemoveBlockingContributor = functions
                                         ? Number(contributionStartedAt) +
                                           Number(avgFullContribution) +
                                           Number(timeoutDynamicThreshold)
-                                        : (Number(contributionStartedAt) + Number(fixedTimeWindow)) * 60000 // * 60000 = convert minutes to millis.
+                                        : Number(contributionStartedAt) + Number(fixedTimeWindow) * 60000 // 60000 = convert minutes to millis.
 
                                 // Case (D).
                                 const timeoutExpirationDateInMsForVerificationCloudFunction =
@@ -279,13 +280,26 @@ export const resumeContributionAfterTimeoutExpiration = functions
         const { contributionProgress, status } = participantData!
 
         // Check pre-condition for resumable contribution after timeout expiration.
-        if (status === ParticipantStatus.EXHUMED)
+        if (status === ParticipantStatus.EXHUMED) {
+            const { contributions } = participantData!
+            const updatedContributions = [...contributions]
+            const staleContributionIndex = updatedContributions.findIndex(
+                (contribution: { hash?: string; computationTime?: number; doc?: string }) =>
+                    !!contribution.hash && !!contribution.computationTime && !contribution.doc
+            )
+
+            if (staleContributionIndex >= 0) updatedContributions.splice(staleContributionIndex, 1)
+
             await participantDoc.ref.update({
                 status: ParticipantStatus.READY,
-                lastUpdated: getCurrentServerTimestampInMillis(),
-                tempContributionData: {}
+                contributionStep: ParticipantContributionStep.DOWNLOADING,
+                contributions: updatedContributions,
+                contributionStartedAt: 0,
+                verificationStartedAt: FieldValue.delete(),
+                tempContributionData: FieldValue.delete(),
+                lastUpdated: getCurrentServerTimestampInMillis()
             })
-        else logAndThrowError(SPECIFIC_ERRORS.SE_CONTRIBUTE_CANNOT_PROGRESS_TO_NEXT_CIRCUIT)
+        } else logAndThrowError(SPECIFIC_ERRORS.SE_CONTRIBUTE_CANNOT_PROGRESS_TO_NEXT_CIRCUIT)
 
         printLog(
             `Contributor ${userId} can retry the contribution for the circuit in position ${
