@@ -136,6 +136,11 @@ After deploying to hosting, confirm on the deployed URL:
   `progressToNextCircuitForContribution`, `verifycontribution`, `publishAttestation`).
 - **A full contribution completes** end-to-end on the deployed URL (it did locally; this just confirms
   the hosted domain).
+- **Parallel ranged download is engaged** (optional perf): the artifact bucket's CORS must allow the
+  `Range` request header and **expose the `Content-Range` response header**, or the browser can't read the
+  object size and the download transparently falls back to a single (correct but non-parallel) GET. Confirm
+  via the `[storage] download: complete (parallel ranges)` console log; `single GET fallback` means CORS
+  isn't exposing `Content-Range`.
 
 ## G. Optional — publish `@p0tion/actions` + the CLI (only if shipping the CLI entropy fix)
 

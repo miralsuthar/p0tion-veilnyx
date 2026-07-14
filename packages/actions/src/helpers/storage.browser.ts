@@ -60,24 +60,120 @@ const fetchWithRetry = async (
     }
 }
 
+// Max byte-range GETs in flight when downloading an artifact. Like the upload pool, this turns a single
+// serial GET into a parallel, bandwidth-bound transfer.
+export const DOWNLOAD_RANGE_CONCURRENCY = 6
+// Size of each parallel download range (MB).
+export const DOWNLOAD_RANGE_SIZE_MB = 32
+
 /**
- * Download a ceremony artifact fully into memory via the same presigned GET URL (no disk).
+ * Download a ceremony artifact fully into memory via the presigned GET URL (no disk), fetching byte-ranges
+ * in parallel and reassembling them at their absolute offsets.
+ * @dev Accuracy is guarded at three points: (1) the total size is read from the first range's Content-Range
+ * header; (2) every range response is verified to be EXACTLY the requested byte length; (3) the reassembled
+ * total is verified to equal the declared size. Ranges write into disjoint slices of one preallocated
+ * buffer, so parallel completion order is irrelevant. If the server/CORS doesn't support ranged GETs (no
+ * 206 status, or Content-Range not exposed), it transparently falls back to a single full GET — the result
+ * is byte-identical, just not parallel.
  * @returns <Promise<Uint8Array>> - the artifact bytes, held in memory only.
  */
 export const downloadCeremonyArtifactToBytes = async (
     cloudFunctions: Functions,
     bucketName: string,
-    storagePath: string
+    storagePath: string,
+    rangeSizeMB: number = DOWNLOAD_RANGE_SIZE_MB,
+    maxConcurrency: number = DOWNLOAD_RANGE_CONCURRENCY,
+    onProgress?: (downloaded: number, total: number) => void
 ): Promise<Uint8Array> => {
     slog("download: requesting presigned GET url", `${bucketName}/${storagePath}`)
     const url = await generateGetObjectPreSignedUrl(cloudFunctions, bucketName, storagePath)
     slog("download: got presigned url", urlHost(url))
-    const response = await fetchWithRetry(url, { method: "GET" })
-    if (!response.ok)
-        throw new Error(`Unable to download ${storagePath} from ${bucketName} (status ${response.status}).`)
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    slog("download: complete", `${bytes.byteLength} bytes`)
-    return bytes
+
+    const rangeSize = Math.max(1, Math.floor(rangeSizeMB)) * 1024 * 1024
+
+    const fullDownload = async (): Promise<Uint8Array> => {
+        const response = await fetchWithRetry(url, { method: "GET" })
+        if (!response.ok)
+            throw new Error(`Unable to download ${storagePath} from ${bucketName} (status ${response.status}).`)
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        slog("download: complete (single GET)", `${bytes.byteLength} bytes`)
+        return bytes
+    }
+
+    // Probe the first range: this both returns the first chunk and tells us the total size + whether the
+    // server honours Range requests.
+    const firstResponse = await fetchWithRetry(url, {
+        method: "GET",
+        headers: { Range: `bytes=0-${rangeSize - 1}` }
+    })
+    if (!firstResponse.ok && firstResponse.status !== 206)
+        throw new Error(`Unable to download ${storagePath} from ${bucketName} (status ${firstResponse.status}).`)
+
+    // Server ignored the Range header (returned the whole object) — no parallelism possible; use it as-is.
+    if (firstResponse.status !== 206) {
+        const bytes = new Uint8Array(await firstResponse.arrayBuffer())
+        slog("download: server ignored Range — single GET", `${bytes.byteLength} bytes`)
+        return bytes
+    }
+
+    // Parse "Content-Range: bytes <start>-<end>/<total>". If it's absent (CORS not exposing it) or the total
+    // is unknown, fall back to a single full GET so accuracy is never at risk.
+    const contentRange = firstResponse.headers.get("content-range")
+    const totalMatch = contentRange ? /\/(\d+)\s*$/.exec(contentRange) : null
+    if (!totalMatch) {
+        slog("download: no Content-Range total (CORS?) — single GET fallback", contentRange ?? "(absent)")
+        return fullDownload()
+    }
+    const total = Number(totalMatch[1])
+
+    const out = new Uint8Array(total)
+    const firstBytes = new Uint8Array(await firstResponse.arrayBuffer())
+    const expectedFirst = Math.min(rangeSize, total)
+    if (firstBytes.byteLength !== expectedFirst)
+        throw new Error(`Download range 0 length mismatch: got ${firstBytes.byteLength}, expected ${expectedFirst}.`)
+    out.set(firstBytes, 0)
+    let downloaded = firstBytes.byteLength
+    if (onProgress) onProgress(downloaded, total)
+
+    // Remaining ranges after the first probe chunk.
+    const ranges: Array<[number, number]> = []
+    for (let start = rangeSize; start < total; start += rangeSize)
+        ranges.push([start, Math.min(start + rangeSize, total) - 1])
+
+    // Bounded pool of ranged GETs. Each worker writes into its own disjoint slice of `out`, so there is no
+    // shared-write hazard regardless of completion order. Every range length is verified for accuracy.
+    let cursor = 0
+    const worker = async (): Promise<void> => {
+        for (;;) {
+            const index = cursor
+            cursor += 1
+            if (index >= ranges.length) return
+            const [start, end] = ranges[index]
+            const resp = await fetchWithRetry(url, { method: "GET", headers: { Range: `bytes=${start}-${end}` } })
+            if (!resp.ok && resp.status !== 206)
+                throw new Error(`Unable to download range ${start}-${end} of ${storagePath} (status ${resp.status}).`)
+            const buf = new Uint8Array(await resp.arrayBuffer())
+            const expected = end - start + 1
+            if (buf.byteLength !== expected)
+                throw new Error(
+                    `Download range ${start}-${end} length mismatch: got ${buf.byteLength}, expected ${expected}.`
+                )
+            out.set(buf, start)
+            downloaded += buf.byteLength
+            if (onProgress) onProgress(downloaded, total)
+        }
+    }
+
+    if (ranges.length > 0) {
+        const workerCount = Math.max(1, Math.min(maxConcurrency, ranges.length))
+        await Promise.all(Array.from({ length: workerCount }, () => worker()))
+    }
+
+    if (downloaded !== total)
+        throw new Error(`Download incomplete: reassembled ${downloaded} of ${total} bytes for ${storagePath}.`)
+
+    slog("download: complete (parallel ranges)", `${total} bytes in ${ranges.length + 1} range(s)`)
+    return out
 }
 
 /**
@@ -182,7 +278,14 @@ export const uploadPartsBrowser = async (
         uploadedChunks.push(etagChunk)
 
         // Temporary store uploaded chunk data to enable later resumable contribution (contribution only).
-        if (!!ceremonyId && !!cloudFunctions) await storeResumeChunkSerial(etagChunk)
+        // De-blocked: fire on the serial chain WITHOUT awaiting, so the Firestore round-trip never gates the
+        // next PUT. Best-effort — resume metadata is an optimization, so a failed write is logged, not fatal.
+        // The chain is drained before this function returns (see below), so no late write can land after the
+        // upload completes and clears tempContributionData.
+        if (!!ceremonyId && !!cloudFunctions)
+            void storeResumeChunkSerial(etagChunk).catch((err) =>
+                slog("resume-store failed (best-effort)", err instanceof Error ? err.message : String(err))
+            )
 
         completed += 1
         if (onProgress) onProgress(completed, total)
@@ -203,6 +306,10 @@ export const uploadPartsBrowser = async (
 
     const workerCount = Math.max(1, Math.min(maxConcurrency, pending.length))
     await Promise.all(Array.from({ length: workerCount }, () => worker()))
+
+    // Drain any in-flight (de-blocked) resume-data writes so none lands after the upload completes and
+    // clears tempContributionData. Errors were already handled per-write; ignore here.
+    await resumeTail.catch(() => undefined)
 
     // S3 CompleteMultipartUpload requires ascending PartNumber order; the backend passes the array
     // through unchanged, and parallel completion leaves uploadedChunks in finish order — so sort.
