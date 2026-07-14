@@ -16,6 +16,7 @@ export {
     temporaryStoreCurrentContributionUploadedChunkData,
     progressToNextCircuitForContribution,
     restartCurrentCircuitContribution,
+    heartbeatCurrentContributor,
     checkAndPrepareCoordinatorForFinalization
 } from "./participant"
 export {

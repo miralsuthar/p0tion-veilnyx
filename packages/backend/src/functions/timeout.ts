@@ -22,6 +22,15 @@ import { LogLevel } from "../types/enums"
 
 dotenv.config()
 
+// Liveness (heartbeat) timeout window: if the current contributor's tab stops heartbeating for longer
+// than this while in a client-driven step, the slot is reclaimed fast — independent of, and much shorter
+// than, the contribution-time window. Sized to tolerate a few missed ~15s client heartbeats plus the
+// 1-minute cron granularity.
+const LIVENESS_THRESHOLD_MS = 90000
+// Penalty applied to a liveness (tab-gone) timeout. Zero, because the contributor didn't misbehave — they
+// left or crashed; a returning contributor (e.g. accidental close) should be able to rejoin immediately.
+const LIVENESS_TIMEOUT_PENALTY_MS = 0
+
 /**
  * Check and remove the current contributor if it doesn't complete the contribution on the specified amount of time.
  * @dev since this cloud function is executed every minute, delay problems may occur. See issue #192 (https://github.com/quadratic-funding/mpc-phase2-suite/issues/192).
@@ -112,7 +121,7 @@ export const checkAndRemoveBlockingContributor = functions
                                 printLog(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA.message, LogLevel.WARN)
                             else {
                                 // Extract participant data.
-                                const { contributionStartedAt, verificationStartedAt, contributionStep } =
+                                const { contributionStartedAt, verificationStartedAt, contributionStep, lastSeenAt } =
                                     participant.data()!
 
                                 // Case (C).
@@ -138,8 +147,23 @@ export const checkAndRemoveBlockingContributor = functions
                                         ? Number(verificationStartedAt) + 3540000 // 3540000 = 59 minutes in ms.
                                         : 0
 
+                                // Liveness (heartbeat) expiration: the tab stopped heartbeating for longer
+                                // than the short window. Guarded so it only applies once a heartbeat for THIS
+                                // turn exists (lastSeenAt >= contributionStartedAt) — this skips the brief
+                                // start-of-turn window before the first heartbeat and any stale lastSeenAt
+                                // from a prior turn, and makes clients that never heartbeat (CLI) fall back
+                                // to the contribution-time window above.
+                                const heartbeatIsForCurrentTurn =
+                                    typeof lastSeenAt === "number" &&
+                                    Number(lastSeenAt) > 0 &&
+                                    Number(lastSeenAt) >= Number(contributionStartedAt)
+                                const livenessExpired =
+                                    heartbeatIsForCurrentTurn &&
+                                    Number(lastSeenAt) + LIVENESS_THRESHOLD_MS < currentServerTimestamp
+
                                 // Assign the timeout type.
                                 let timeoutType: string = ""
+                                let isLivenessTimeout = false
 
                                 if (
                                     timeoutExpirationDateInMsForBlockingContributor < currentServerTimestamp &&
@@ -149,6 +173,21 @@ export const checkAndRemoveBlockingContributor = functions
                                         contributionStep === ParticipantContributionStep.COMPLETED)
                                 )
                                     timeoutType = TimeoutType.BLOCKING_CONTRIBUTION
+
+                                // If the contribution-time window has NOT yet fired but the tab is gone
+                                // (liveness), reclaim the slot anyway — with the short liveness penalty.
+                                // Only for the client-driven steps; VERIFYING is server-side (see the cloud
+                                // function window below).
+                                if (
+                                    !timeoutType &&
+                                    livenessExpired &&
+                                    (contributionStep === ParticipantContributionStep.DOWNLOADING ||
+                                        contributionStep === ParticipantContributionStep.COMPUTING ||
+                                        contributionStep === ParticipantContributionStep.UPLOADING)
+                                ) {
+                                    timeoutType = TimeoutType.BLOCKING_CONTRIBUTION
+                                    isLivenessTimeout = true
+                                }
 
                                 if (
                                     timeoutExpirationDateInMsForVerificationCloudFunction > 0 &&
@@ -216,8 +255,13 @@ export const checkAndRemoveBlockingContributor = functions
                                         lastUpdated: getCurrentServerTimestampInMillis()
                                     })
 
-                                    // Compute the timeout duration (penalty) in milliseconds.
-                                    const timeoutPenaltyInMs = Number(penalty) * 60000 // 60000 = amount of ms x minute.
+                                    // Compute the timeout duration (penalty) in milliseconds. A liveness
+                                    // (tab-gone) timeout uses the short penalty so a returning contributor
+                                    // can rejoin immediately; a real blocking/slow timeout uses the
+                                    // ceremony penalty.
+                                    const timeoutPenaltyInMs = isLivenessTimeout
+                                        ? LIVENESS_TIMEOUT_PENALTY_MS
+                                        : Number(penalty) * 60000 // 60000 = amount of ms x minute.
 
                                     // Prepare an empty doc for timeout (w/ auto-gen uid).
                                     const timeout = await firestore

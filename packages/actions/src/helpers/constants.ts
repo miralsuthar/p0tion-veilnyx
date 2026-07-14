@@ -305,6 +305,7 @@ export const commonTerms = {
         progressToNextCircuitForContribution: "progressToNextCircuitForContribution",
         resumeContributionAfterTimeoutExpiration: "resumeContributionAfterTimeoutExpiration",
         restartCurrentCircuitContribution: "restartCurrentCircuitContribution",
+        heartbeatCurrentContributor: "heartbeatCurrentContributor",
         createBucket: "createBucket",
         generateGetObjectPreSignedUrl: "generateGetObjectPreSignedUrl",
         progressToNextContributionStep: "progressToNextContributionStep",

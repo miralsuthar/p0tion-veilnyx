@@ -530,6 +530,42 @@ export const temporaryStoreCurrentContributionUploadedChunkData = functions
     )
 
 /**
+ * Record a liveness heartbeat for the current contributor.
+ * @dev Called by the browser main thread on a short interval while contributing. It keeps beating even
+ * during the long COMPUTING step because the heavy proving runs in a Web Worker, so the main thread stays
+ * responsive. The timeout checker (checkAndRemoveBlockingContributor) uses `lastSeenAt` to reclaim a slot
+ * quickly when the tab is gone (closed/crashed/backgrounded) — a short liveness window that is INDEPENDENT
+ * of the much longer contribution-time window, so a legitimately-slow contributor is never punished as
+ * long as their tab keeps heartbeating. The server timestamp is used (not the client clock).
+ */
+export const heartbeatCurrentContributor = functions
+    .region("europe-west1")
+    .runWith({
+        memory: "256MB"
+    })
+    .https.onCall(async (data: { ceremonyId: string }, context: functions.https.CallableContext): Promise<void> => {
+        if (!context.auth || (!context.auth.token.participant && !context.auth.token.coordinator))
+            logAndThrowError(SPECIFIC_ERRORS.SE_AUTH_NO_CURRENT_AUTH_USER)
+
+        if (!data.ceremonyId) logAndThrowError(COMMON_ERRORS.CM_MISSING_OR_WRONG_INPUT_DATA)
+
+        const { ceremonyId } = data
+        const userId = context.auth?.uid
+
+        const participantDoc = await getDocumentById(getParticipantsCollectionPath(ceremonyId), userId!)
+        if (!participantDoc.data()) logAndThrowError(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA)
+
+        const { status } = participantDoc.data()!
+
+        // Only meaningful while actively contributing; otherwise ignore (no error — keeps the client simple
+        // and avoids a stale lastSeenAt from a prior turn blocking a future liveness check).
+        if (status !== ParticipantStatus.CONTRIBUTING) return
+
+        const now = getCurrentServerTimestampInMillis()
+        await participantDoc.ref.set({ lastSeenAt: now, lastUpdated: now }, { merge: true })
+    })
+
+/**
  * Prepare the coordinator for the finalization of the ceremony.
  * @dev checks that the ceremony is closed (= CLOSED) and that the coordinator has already +
  * contributed to every selected ceremony circuits (= DONE).

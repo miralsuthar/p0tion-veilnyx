@@ -7,6 +7,7 @@ import {
     progressToNextCircuitForContribution,
     resumeContributionAfterTimeoutExpiration,
     restartCurrentCircuitContribution,
+    heartbeatCurrentContributor,
     permanentlyStoreCurrentContributionTimeAndHash,
     verifyContribution,
     downloadCeremonyArtifactToBytes,
@@ -35,6 +36,10 @@ const cf = functions as unknown as Functions
 // Ceremony deploy config that the CLI reads from process.env — surfaced to the browser via NEXT_PUBLIC.
 const BUCKET_POSTFIX = process.env.NEXT_PUBLIC_CEREMONY_BUCKET_POSTFIX ?? ""
 const CHUNK_SIZE_MB = Number(process.env.NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB ?? "50")
+// Liveness heartbeat interval. Must stay well below the backend LIVENESS_THRESHOLD_MS (90s) so a couple of
+// missed pings don't trip the liveness timeout. Fired from the main thread, so it keeps beating during the
+// long in-worker COMPUTING step.
+const HEARTBEAT_INTERVAL_MS = 15000
 // Direct URL of the verifycontribution V2 Cloud Function (the CLI reads FIREBASE_CF_URL_VERIFY_CONTRIBUTION).
 const VERIFY_CF_URL = process.env.NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION ?? ""
 
@@ -314,6 +319,7 @@ export const startContribution = async (
     let circuitQueueUnsub: (() => void) | null = null
     let watchedCircuitId: string | null = null
     let timeoutRetryTimer: ReturnType<typeof setTimeout> | null = null
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null
     let recoveringTimeout = false
     let lastCompletedContributions: number | null = null
     let lastCircuitProgress: number | undefined
@@ -327,6 +333,27 @@ export const startContribution = async (
 
     const emitState = (update: ContributionStateUpdate, progress?: number) => {
         onState(enrich(update, progress ?? update.circuitProgress))
+    }
+
+    // Liveness heartbeat: while CONTRIBUTING, ping the backend every HEARTBEAT_INTERVAL_MS from the MAIN
+    // thread (it keeps firing during the long COMPUTING step, which runs in a Web Worker). This lets the
+    // backend reclaim the slot within ~1-2 min if the tab is closed/crashes, instead of holding it for the
+    // full contribution-time window. Best-effort — a failed ping is ignored and retried on the next tick.
+    const startHeartbeat = () => {
+        if (heartbeatTimer) return
+        const beat = () => {
+            void heartbeatCurrentContributor(cf, ceremonyId).catch((err) => {
+                clog("heartbeat failed (will retry next tick)", err instanceof Error ? err.message : String(err))
+            })
+        }
+        beat() // fire immediately so lastSeenAt is fresh from the start of the turn
+        heartbeatTimer = setInterval(beat, HEARTBEAT_INTERVAL_MS)
+    }
+    const stopHeartbeat = () => {
+        if (heartbeatTimer) {
+            clearInterval(heartbeatTimer)
+            heartbeatTimer = null
+        }
     }
 
     /** Re-read circuit queue state from the server before each step (critical after timeout resume). */
@@ -728,6 +755,10 @@ export const startContribution = async (
         watchCircuitQueue(p.contributionProgress)
         emitState({ status: p.status, step: p.contributionStep }, p.contributionProgress)
 
+        // Heartbeat only while actively contributing; any other state (queued, timed out, done) stops it.
+        if (p.status === "CONTRIBUTING") startHeartbeat()
+        else stopHeartbeat()
+
         const publishOnce = async () => {
             if (attested) return
             attested = true
@@ -837,6 +868,7 @@ export const startContribution = async (
         unsub()
         circuitQueueUnsub?.()
         if (timeoutRetryTimer) clearTimeout(timeoutRetryTimer)
+        stopHeartbeat()
     }
 }
 
