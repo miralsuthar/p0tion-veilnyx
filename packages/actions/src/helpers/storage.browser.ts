@@ -114,22 +114,56 @@ export const getChunksAndPreSignedUrlsFromBlob = async (
     return chunks.map((chunk, index) => ({ partNumber: index + 1, chunk, preSignedUrl: preSignedUrls[index] }))
 }
 
+// Max number of chunk PUTs in flight at once. Multipart parts upload independently, so a bounded pool
+// turns a serial, latency-bound upload into a bandwidth-bound one — the single biggest transfer win for
+// large zkeys. Kept modest so a contributor on a constrained uplink doesn't saturate every connection or
+// trip provider rate limits. Tunable via the `maxConcurrency` argument.
+export const UPLOAD_PART_CONCURRENCY = 6
+
 /**
- * PUT each chunk to its presigned url with native fetch. The ETag is read back from the response
- * (the bucket CORS exposes ETag), enabling multi-part completion and resumable uploads.
+ * PUT each chunk to its presigned url with native fetch, running up to `maxConcurrency` parts in
+ * parallel. The ETag is read back from the response (the bucket CORS exposes ETag), enabling multi-part
+ * completion and resumable uploads.
+ * @dev Three invariants make the parallelism safe:
+ *  - Resume skips parts by PartNumber membership (not array length): parallel PUTs can finish out of
+ *    order, so a length-based skip would re-upload/duplicate the wrong parts.
+ *  - The per-chunk resume-data write (temporaryStoreCurrentContributionUploadedChunkData) is a
+ *    read-modify-write on the participant doc and is NOT concurrency-safe, so those calls are serialized
+ *    on a single chain while the PUTs themselves run in parallel.
+ *  - Returned parts are sorted ascending by PartNumber, which S3 CompleteMultipartUpload requires (the
+ *    backend passes the array through unchanged).
  */
 export const uploadPartsBrowser = async (
     chunksWithUrls: BlobChunkWithUrl[],
     cloudFunctions?: Functions,
     ceremonyId?: string,
     alreadyUploadedChunks?: ETagWithPartNumber[],
-    onProgress?: (completed: number, total: number) => void
+    onProgress?: (completed: number, total: number) => void,
+    maxConcurrency: number = UPLOAD_PART_CONCURRENCY
 ): Promise<ETagWithPartNumber[]> => {
-    const uploadedChunks: ETagWithPartNumber[] = alreadyUploadedChunks ?? []
+    const uploadedChunks: ETagWithPartNumber[] = alreadyUploadedChunks ? [...alreadyUploadedChunks] : []
 
-    for (let i = alreadyUploadedChunks ? alreadyUploadedChunks.length : 0; i < chunksWithUrls.length; i += 1) {
-        const { preSignedUrl, chunk, partNumber } = chunksWithUrls[i]
+    // Skip parts already uploaded in a prior session (resume) by PartNumber, not by count — parallel
+    // uploads can complete out of order, so a length-based skip would re-upload/duplicate the wrong parts.
+    const donePartNumbers = new Set(uploadedChunks.map((c) => c.PartNumber))
+    const pending = chunksWithUrls.filter((c) => !donePartNumbers.has(c.partNumber))
 
+    const total = chunksWithUrls.length
+    let completed = uploadedChunks.length
+
+    // Serialize the (non-concurrency-safe) resume-data writes without blocking the parallel PUTs. Each
+    // call waits for the previous to settle; a failure rejects only that call (so its worker aborts,
+    // matching the original fail-fast), while the chain still advances for the next scheduled write.
+    let resumeTail: Promise<unknown> = Promise.resolve()
+    const storeResumeChunkSerial = (etagChunk: ETagWithPartNumber): Promise<void> => {
+        const run = resumeTail
+            .catch(() => undefined)
+            .then(() => temporaryStoreCurrentContributionUploadedChunkData(cloudFunctions!, ceremonyId!, etagChunk))
+        resumeTail = run
+        return run
+    }
+
+    const uploadOne = async ({ preSignedUrl, chunk, partNumber }: BlobChunkWithUrl): Promise<void> => {
         // The browser sets Content-Length itself (and forbids overriding it); we send no Content-Type
         // so it cannot conflict with the presigned PUT signature. No https.Agent — the browser manages
         // its own connection pool.
@@ -137,7 +171,7 @@ export const uploadPartsBrowser = async (
 
         if (!response.ok)
             throw new Error(
-                `Unable to upload chunk number ${i}. Please, terminate the current session and retry to resume from the latest uploaded chunk.`
+                `Unable to upload part number ${partNumber}. Please, terminate the current session and retry to resume from the latest uploaded chunk.`
             )
 
         const etag = response.headers.get("etag") || undefined
@@ -148,12 +182,31 @@ export const uploadPartsBrowser = async (
         uploadedChunks.push(etagChunk)
 
         // Temporary store uploaded chunk data to enable later resumable contribution (contribution only).
-        if (!!ceremonyId && !!cloudFunctions)
-            await temporaryStoreCurrentContributionUploadedChunkData(cloudFunctions, ceremonyId, etagChunk)
+        if (!!ceremonyId && !!cloudFunctions) await storeResumeChunkSerial(etagChunk)
 
-        if (onProgress) onProgress(uploadedChunks.length, chunksWithUrls.length)
+        completed += 1
+        if (onProgress) onProgress(completed, total)
     }
 
+    // Bounded worker pool: `workerCount` workers pull from a shared cursor until the queue drains. The
+    // cursor read+increment is synchronous (no await between), so it needs no lock in the single-threaded
+    // event loop. The first rejected part aborts the batch (Promise.all), matching fail-fast behaviour.
+    let cursor = 0
+    const worker = async (): Promise<void> => {
+        for (;;) {
+            const index = cursor
+            cursor += 1
+            if (index >= pending.length) return
+            await uploadOne(pending[index])
+        }
+    }
+
+    const workerCount = Math.max(1, Math.min(maxConcurrency, pending.length))
+    await Promise.all(Array.from({ length: workerCount }, () => worker()))
+
+    // S3 CompleteMultipartUpload requires ascending PartNumber order; the backend passes the array
+    // through unchanged, and parallel completion leaves uploadedChunks in finish order — so sort.
+    uploadedChunks.sort((a, b) => a.PartNumber - b.PartNumber)
     return uploadedChunks
 }
 
@@ -170,7 +223,8 @@ export const multiPartUploadFromData = async (
     configStreamChunkSizeMB: number,
     ceremonyId?: string,
     temporaryDataToResumeMultiPartUpload?: TemporaryParticipantContributionData,
-    onProgress?: (completed: number, total: number) => void
+    onProgress?: (completed: number, total: number) => void,
+    maxConcurrency: number = UPLOAD_PART_CONCURRENCY
 ) => {
     // `data as BlobPart`: a Uint8Array is a valid BlobPart at runtime; the cast only satisfies the
     // DOM lib's over-strict ArrayBuffer vs ArrayBufferLike (SharedArrayBuffer) typing.
@@ -206,7 +260,8 @@ export const multiPartUploadFromData = async (
         cloudFunctions,
         ceremonyId,
         alreadyUploadedChunks,
-        onProgress
+        onProgress,
+        maxConcurrency
     )
 
     // Step (3): complete the multi-part upload.
