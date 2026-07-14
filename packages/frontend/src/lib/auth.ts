@@ -8,7 +8,8 @@ import {
     onAuthStateChanged,
     type User
 } from "firebase/auth"
-import { app } from "./firebase"
+import { doc, getDocFromServer } from "firebase/firestore"
+import { app, db } from "./firebase"
 
 // Browser GitHub auth for the contributor flow.
 //
@@ -64,3 +65,32 @@ export const logout = async (): Promise<void> => {
  */
 export const onAuthChange = (cb: (user: User | null) => void): (() => void) =>
     onAuthStateChanged(getAuth(app), cb)
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Wait until backend onboarding finishes for a first-time user: the Firestore `users` document
+ * exists and the ID token carries the `participant` (or `coordinator`) custom claim set by
+ * `processSignUpWithCustomClaims`. Without this, `checkParticipantForCeremony` rejects with
+ * FAILED_PRECONDITION because the token has no role claim yet.
+ */
+export const prepareUserForContribution = async (user: User, maxWaitMs = 60_000): Promise<void> => {
+    const userRef = doc(db, "users", user.uid)
+    const deadline = Date.now() + maxWaitMs
+    let attempt = 0
+
+    while (Date.now() < deadline) {
+        attempt++
+        const userSnap = await getDocFromServer(userRef)
+        if (userSnap.exists()) {
+            const tokenResult = await user.getIdTokenResult(true)
+            if (tokenResult.claims.participant || tokenResult.claims.coordinator) {
+                return
+            }
+        }
+        const delay = Math.min(500 * 2 ** (attempt - 1), 4000)
+        await sleep(delay)
+    }
+
+    throw new Error("Your account is still being set up. Please wait a moment and try again.")
+}

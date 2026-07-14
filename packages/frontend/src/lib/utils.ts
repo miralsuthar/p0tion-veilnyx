@@ -1,4 +1,3 @@
-import { formatDistanceToNow } from "date-fns"
 import type { CeremonyState } from "./types"
 
 export function formatDate(timestamp: number): string {
@@ -7,10 +6,6 @@ export function formatDate(timestamp: number): string {
     month: "2-digit",
     day: "2-digit",
   })
-}
-
-export function timeAgo(timestamp: number): string {
-  return formatDistanceToNow(new Date(timestamp), { addSuffix: true })
 }
 
 export function formatDuration(ms: number): string {
@@ -41,17 +36,10 @@ export function getCeremonyStateColor(state: CeremonyState): string {
     case "PAUSED":
       return "text-orange-400 bg-orange-400/10"
     default:
-      return "text-white/40 bg-white/[0.06]"
+      return "text-white/65 bg-white/[0.06]"
   }
 }
 
-export function getDeadlineText(endDate: number): string {
-  const now = Date.now()
-  if (endDate < now) {
-    return `Deadline: ${timeAgo(endDate)}`
-  }
-  return `Deadline: in ${formatDistanceToNow(new Date(endDate))}`
-}
 
 export function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B"

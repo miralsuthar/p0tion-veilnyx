@@ -1,10 +1,12 @@
-import { doc, onSnapshot, getDoc, getDocFromServer, collection, getDocs } from "firebase/firestore"
+import { getAuth } from "firebase/auth"
+import { doc, onSnapshot, getDoc, getDocFromServer, collection, getDocs, query, where } from "firebase/firestore"
 import type { Functions } from "firebase/functions"
 import {
     checkParticipantForCeremony,
     progressToNextContributionStep,
     progressToNextCircuitForContribution,
     resumeContributionAfterTimeoutExpiration,
+    restartCurrentCircuitContribution,
     permanentlyStoreCurrentContributionTimeAndHash,
     verifyContribution,
     downloadCeremonyArtifactToBytes,
@@ -12,7 +14,8 @@ import {
     getBucketName,
     getZkeyStorageFilePath
 } from "@p0tion/actions/browser"
-import { db, functions } from "./firebase"
+import { app, db, functions } from "./firebase"
+import { prepareUserForContribution } from "./auth"
 import { publishAttestation } from "./attestation"
 
 // Browser orchestrator for the contribution cycle. Mirrors the CLI handleStartOrResumeContribution
@@ -56,6 +59,17 @@ export type ContributionStateUpdate = {
     status?: string
     step?: string
     circuitProgress?: number
+    circuitDisplayIndex?: number
+    circuitName?: string
+    totalCircuits?: number
+    queueSize?: number
+    queuePosition?: number | null
+    peopleAhead?: number
+    isCurrentContributor?: boolean
+    queueMessage?: string
+    timedOut?: boolean
+    timeoutEndsAt?: number | null
+    timeoutExpired?: boolean
     uploadPercent?: number
     message?: string
     gistUrl?: string
@@ -100,19 +114,128 @@ const computeInWorker = (lastZkeyBytes: ArrayBuffer, contributorId: string) =>
         )
     })
 
+type CircuitWaitingQueue = {
+    contributors?: string[]
+    currentContributor?: string
+    completedContributions?: number
+}
+
+const parseCircuitDoc = (id: string, data: Record<string, unknown>): Circuit => ({
+    id,
+    prefix: data.prefix as string,
+    sequencePosition: data.sequencePosition as number,
+    completedContributions: (data.waitingQueue as CircuitWaitingQueue | undefined)?.completedContributions ?? 0
+})
+
 const loadCircuits = async (ceremonyId: string): Promise<Circuit[]> => {
     const snap = await getDocs(collection(db, `ceremonies/${ceremonyId}/circuits`))
     return snap.docs
-        .map((d) => {
-            const data = d.data() as { prefix: string; sequencePosition: number; waitingQueue?: { completedContributions?: number } }
-            return {
-                id: d.id,
-                prefix: data.prefix,
-                sequencePosition: data.sequencePosition,
-                completedContributions: data.waitingQueue?.completedContributions ?? 0
-            }
-        })
+        .map((d) => parseCircuitDoc(d.id, d.data() as Record<string, unknown>))
         .sort((a, b) => a.sequencePosition - b.sequencePosition)
+}
+
+const computeQueueInfo = (
+    waitingQueue: CircuitWaitingQueue | undefined,
+    userId: string
+): Pick<
+    ContributionStateUpdate,
+    "queueSize" | "queuePosition" | "peopleAhead" | "isCurrentContributor" | "queueMessage"
+> => {
+    const contributors = waitingQueue?.contributors ?? []
+    const currentContributor = waitingQueue?.currentContributor ?? ""
+    const queueSize = contributors.length
+    const index = contributors.indexOf(userId)
+
+    if (index === -1) {
+        return {
+            queueSize,
+            queuePosition: null,
+            peopleAhead: 0,
+            isCurrentContributor: false,
+            queueMessage:
+                queueSize > 0
+                    ? `${queueSize} ${queueSize === 1 ? "person" : "people"} in queue — joining…`
+                    : "Joining the queue…"
+        }
+    }
+
+    const queuePosition = index + 1
+    const isCurrentContributor = currentContributor === userId
+    const peopleAhead = isCurrentContributor ? 0 : index
+
+    let queueMessage: string
+    if (isCurrentContributor) {
+        queueMessage = "You're up! Starting your contribution…"
+    } else if (peopleAhead === 0) {
+        queueMessage = `${queueSize} ${queueSize === 1 ? "person" : "people"} in queue — you're next`
+    } else {
+        const aheadLabel = `${peopleAhead} ${peopleAhead === 1 ? "person" : "people"} ahead`
+        queueMessage = `${queueSize} in queue · ${aheadLabel} · you're #${queuePosition}`
+    }
+
+    return { queueSize, queuePosition, peopleAhead, isCurrentContributor, queueMessage }
+}
+
+const loadActiveTimeoutEnd = async (ceremonyId: string, userId: string): Promise<number | null> => {
+    const timeoutsRef = collection(db, `ceremonies/${ceremonyId}/participants/${userId}/timeouts`)
+    const snap = await getDocs(query(timeoutsRef, where("endDate", ">=", Date.now())))
+    if (snap.empty) return null
+    const endDate = snap.docs[0].data().endDate
+    return typeof endDate === "number" ? endDate : null
+}
+
+/**
+ * Re-run the participant check after a timeout. If the penalty period has ended, the backend
+ * transitions TIMEDOUT → EXHUMED; the active contribution listener then resumes automatically.
+ */
+export const retryContributionAfterTimeout = async (
+    ceremonyId: string
+): Promise<{ ok: boolean; message: string }> => {
+    try {
+        const cloudFunctions = functions as unknown as Functions
+        const canContribute = await checkParticipantForCeremony(cloudFunctions, ceremonyId)
+        if (!canContribute) {
+            return {
+                ok: false,
+                message: "The timeout penalty is still active. Please wait until it expires and try again."
+            }
+        }
+
+        // checkParticipantForCeremony transitions TIMEDOUT -> EXHUMED (DOWNLOADING). The snapshot
+        // listener normally calls resumeContributionAfterTimeoutExpiration next, but if that was missed
+        // (reload, sign-out, race) we must drive EXHUMED -> READY here as well.
+        try {
+            await resumeContributionAfterTimeoutExpiration(cloudFunctions, ceremonyId)
+        } catch (resumeErr) {
+            const resumeMessage = resumeErr instanceof Error ? resumeErr.message : String(resumeErr)
+            if (!resumeMessage.includes("Unable to progress to next circuit")) {
+                throw resumeErr
+            }
+        }
+
+        return { ok: true, message: "Timeout cleared — resuming from the latest contribution…" }
+    } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) }
+    }
+}
+
+/**
+ * Restart the current circuit from DOWNLOADING after the ceremony chain moved ahead (e.g. another
+ * contributor finished while this user was timed out or verifying a stale upload).
+ */
+export const retryStaleChainContribution = async (
+    ceremonyId: string
+): Promise<{ ok: boolean; message: string }> => {
+    try {
+        const cloudFunctions = functions as unknown as Functions
+        await restartCurrentCircuitContribution(cloudFunctions, ceremonyId)
+        return {
+            ok: true,
+            message: "Restarting from the latest contribution — downloading the newest zkey…"
+        }
+    } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) }
+    }
 }
 
 /**
@@ -129,9 +252,54 @@ export const startContribution = async (
 ): Promise<() => void> => {
     clog("startContribution", { ceremonyId, ceremonyPrefix, userId, contributorId, bucketPostfix: BUCKET_POSTFIX, chunkMB: CHUNK_SIZE_MB })
 
+    const authUser = getAuth(app).currentUser
+    if (!authUser) throw new Error("Not signed in.")
+
+    onState({ message: "Setting up your account…" })
+
+    // First-time users: wait for registerAuthUser + custom claims before the participant check.
+    clog("prepareUserForContribution: waiting for backend onboarding")
+    await prepareUserForContribution(authUser)
+    clog("prepareUserForContribution: ready")
+
+    const circuits = await loadCircuits(ceremonyId)
+    const totalCircuits = circuits.length
+    const circuitFor = (progress?: number) => circuits.find((c) => c.sequencePosition === progress)
+    const circuitDisplayIndex = (progress?: number): number | undefined => {
+        const idx = circuits.findIndex((c) => c.sequencePosition === progress)
+        return idx >= 0 ? idx + 1 : undefined
+    }
+    const enrich = (update: ContributionStateUpdate, progress?: number): ContributionStateUpdate => {
+        const circuit = circuitFor(progress ?? update.circuitProgress)
+        const displayIndex = circuitDisplayIndex(progress ?? update.circuitProgress)
+        return {
+            ...update,
+            totalCircuits,
+            circuitName: circuit?.prefix,
+            circuitProgress: progress ?? update.circuitProgress,
+            circuitDisplayIndex: displayIndex
+        }
+    }
+
     // Register / validate the participant (anti-sybil reputation check runs server-side on first sign-up).
+    onState({ message: "Verifying your participant status…" })
     clog("checkParticipantForCeremony: calling")
-    await checkParticipantForCeremony(cf, ceremonyId)
+    const maxAttempts = 4
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            await checkParticipantForCeremony(cf, ceremonyId)
+            break
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            const authNotReady =
+                msg.includes("Unable to retrieve the authenticated user") ||
+                msg.includes("FAILED_PRECONDITION")
+            if (!authNotReady || attempt === maxAttempts) throw err
+            clog("checkParticipantForCeremony: retrying", { attempt })
+            await authUser.getIdToken(true)
+            await new Promise((r) => setTimeout(r, 2000))
+        }
+    }
     clog("checkParticipantForCeremony: returned")
 
     // In-memory only — never persisted. Holds the PUBLIC zKey bytes across the per-step snapshot events.
@@ -143,8 +311,218 @@ export const startContribution = async (
     let verifyRequested = false // guard against double-calling verifyContribution while VERIFYING
     let entering = false // guard against double-calling progressToNextCircuitForContribution
     let attested = false // guard so the attestation is published only once
+    let circuitQueueUnsub: (() => void) | null = null
+    let watchedCircuitId: string | null = null
+    let timeoutRetryTimer: ReturnType<typeof setTimeout> | null = null
+    let recoveringTimeout = false
+    let lastCompletedContributions: number | null = null
+    let lastCircuitProgress: number | undefined
+    let latestParticipantState: {
+        status?: string
+        step?: string
+        contributionProgress?: number
+    } = {}
 
     const participantRef = doc(db, `ceremonies/${ceremonyId}/participants`, userId)
+
+    const emitState = (update: ContributionStateUpdate, progress?: number) => {
+        onState(enrich(update, progress ?? update.circuitProgress))
+    }
+
+    /** Re-read circuit queue state from the server before each step (critical after timeout resume). */
+    const refreshCircuit = async (
+        progress?: number
+    ): Promise<{ circuit: Circuit; chainAdvanced: boolean } | undefined> => {
+        const stub = circuitFor(progress)
+        if (!stub) return undefined
+        const circuitRef = doc(db, `ceremonies/${ceremonyId}/circuits`, stub.id)
+        const snap = await getDocFromServer(circuitRef)
+        if (!snap.exists()) return undefined
+        const fresh = parseCircuitDoc(stub.id, snap.data() as Record<string, unknown>)
+        const idx = circuits.findIndex((c) => c.id === stub.id)
+        if (idx >= 0) circuits[idx] = fresh
+
+        let chainAdvanced = false
+        if (progress !== lastCircuitProgress) {
+            lastCircuitProgress = progress
+            lastCompletedContributions = fresh.completedContributions
+        } else if (
+            lastCompletedContributions !== null &&
+            fresh.completedContributions !== lastCompletedContributions
+        ) {
+            clog("completedContributions advanced — discarding stale in-memory zkeys", {
+                from: lastCompletedContributions,
+                to: fresh.completedContributions,
+                circuitId: fresh.id
+            })
+            downloadedZkey = null
+            contributedZkey = null
+            chainAdvanced = true
+            lastCompletedContributions = fresh.completedContributions
+        }
+
+        return { circuit: fresh, chainAdvanced }
+    }
+
+    const watchCircuitQueue = (progress?: number) => {
+        if (!progress) {
+            circuitQueueUnsub?.()
+            circuitQueueUnsub = null
+            watchedCircuitId = null
+            return
+        }
+
+        const circuit = circuitFor(progress)
+        if (!circuit || watchedCircuitId === circuit.id) return
+
+        circuitQueueUnsub?.()
+        watchedCircuitId = circuit.id
+        const circuitRef = doc(db, `ceremonies/${ceremonyId}/circuits`, circuit.id)
+        circuitQueueUnsub = onSnapshot(circuitRef, (snap) => {
+            const waitingQueue = snap.data()?.waitingQueue as CircuitWaitingQueue | undefined
+            if (waitingQueue?.completedContributions !== undefined) {
+                const idx = circuits.findIndex((c) => c.id === circuit.id)
+                if (idx >= 0) {
+                    circuits[idx] = { ...circuits[idx], completedContributions: waitingQueue.completedContributions }
+                }
+            }
+            const queueInfo = computeQueueInfo(waitingQueue, userId)
+            clog("circuit queue update", { circuitId: circuit.id, ...queueInfo })
+            emitState(
+                {
+                    ...latestParticipantState,
+                    ...queueInfo
+                },
+                progress
+            )
+        })
+    }
+
+    const attemptTimeoutRecovery = async (progress?: number) => {
+        if (recoveringTimeout) return
+        recoveringTimeout = true
+        clog("timeout recovery: calling checkParticipantForCeremony")
+        try {
+            const canContribute = await checkParticipantForCeremony(cf, ceremonyId)
+            clog("timeout recovery: checkParticipantForCeremony returned", { canContribute })
+            if (!canContribute) {
+                const endsAt = await loadActiveTimeoutEnd(ceremonyId, userId)
+                emitState(
+                    {
+                        status: "TIMEDOUT",
+                        timedOut: true,
+                        timeoutEndsAt: endsAt,
+                        timeoutExpired: !endsAt,
+                        message: endsAt
+                            ? "The timeout penalty is still active. Please wait or click “Check & resume” when it ends."
+                            : "Timeout still active. Please try again shortly."
+                    },
+                    progress
+                )
+                if (endsAt && endsAt > Date.now()) scheduleTimeoutRetry(endsAt, progress)
+                return
+            }
+
+            try {
+                await resumeContributionAfterTimeoutExpiration(cf, ceremonyId)
+            } catch (resumeErr) {
+                const resumeMessage = resumeErr instanceof Error ? resumeErr.message : String(resumeErr)
+                if (!resumeMessage.includes("Unable to progress to next circuit")) {
+                    throw resumeErr
+                }
+            }
+
+            const fresh = await getDocFromServer(participantRef)
+            const fp = (fresh.data() as HandleData) || {}
+            emitState(
+                {
+                    status: fp.status,
+                    step: fp.contributionStep ?? "DOWNLOADING",
+                    message: "Timeout cleared — downloading the latest contribution…",
+                    timedOut: false,
+                    timeoutEndsAt: null,
+                    timeoutExpired: false,
+                    error: undefined
+                },
+                progress ?? fp.contributionProgress
+            )
+            if (fp.status === "CONTRIBUTING") {
+                void handle(fp)
+            }
+        } catch (err) {
+            emitState(
+                {
+                    status: "TIMEDOUT",
+                    timedOut: true,
+                    error: err instanceof Error ? err.message : String(err)
+                },
+                progress
+            )
+        } finally {
+            recoveringTimeout = false
+        }
+    }
+
+    const scheduleTimeoutRetry = (endsAt: number, progress?: number) => {
+        if (timeoutRetryTimer) clearTimeout(timeoutRetryTimer)
+        const delay = Math.max(1000, endsAt - Date.now() + 1500)
+        timeoutRetryTimer = setTimeout(() => {
+            void attemptTimeoutRecovery(progress)
+        }, delay)
+    }
+
+    const restartAfterStaleChain = async (progress?: number) => {
+        clog("stale chain: restarting current circuit contribution from DOWNLOADING")
+        downloadedZkey = null
+        contributedZkey = null
+        verifyRequested = false
+        lastCompletedContributions = null
+        lastCircuitProgress = undefined
+        await restartCurrentCircuitContribution(cf, ceremonyId)
+        emitState(
+            {
+                step: "DOWNLOADING",
+                status: "CONTRIBUTING",
+                message: "The ceremony chain moved ahead — downloading the latest contribution…",
+                error: undefined
+            },
+            progress
+        )
+        const fresh = await getDocFromServer(participantRef)
+        const fp = (fresh.data() as HandleData) || {}
+        if (fp.status === "CONTRIBUTING" && fp.contributionStep === "DOWNLOADING") {
+            void handle(fp)
+        }
+    }
+
+    const handleTimedOut = async (p: HandleData) => {
+        inFlight = false
+        downloadedZkey = null
+        contributedZkey = null
+        lastCompletedContributions = null
+        lastCircuitProgress = undefined
+        const endsAt = await loadActiveTimeoutEnd(ceremonyId, userId)
+        const expired = endsAt === null || endsAt <= Date.now()
+        clog("participant TIMEDOUT", { endsAt, expired, step: p.contributionStep })
+        emitState(
+            {
+                status: "TIMEDOUT",
+                step: p.contributionStep,
+                timedOut: true,
+                timeoutEndsAt: endsAt,
+                timeoutExpired: expired,
+                message: expired
+                    ? "Your timeout penalty has ended. Click “Check & resume” to rejoin the contribution queue."
+                    : "You were timed out while contributing. Wait for the penalty period to end, then click “Check & resume”."
+            },
+            p.contributionProgress
+        )
+        if (expired) {
+            void attemptTimeoutRecovery(p.contributionProgress)
+        } else if (endsAt) {
+            scheduleTimeoutRetry(endsAt, p.contributionProgress)
+        }
+    }
 
     const handle = async (p: HandleData) => {
         // If a step is already running, note that we must re-check state afterwards. Critical:
@@ -159,9 +537,19 @@ export const startContribution = async (
         }
         if (p.status !== "CONTRIBUTING") return
 
-        const circuits = await loadCircuits(ceremonyId)
-        const circuit = circuits.find((c) => c.sequencePosition === p.contributionProgress)
-        if (!circuit) return
+        const refreshed = await refreshCircuit(p.contributionProgress)
+        if (!refreshed) return
+        const { circuit, chainAdvanced } = refreshed
+
+        if (
+            chainAdvanced &&
+            (p.contributionStep === "COMPUTING" ||
+                p.contributionStep === "UPLOADING" ||
+                p.contributionStep === "VERIFYING")
+        ) {
+            await restartAfterStaleChain(p.contributionProgress)
+            return
+        }
 
         const lastIndex = formatZkeyIndex(circuit.completedContributions)
         const nextIndex = formatZkeyIndex(circuit.completedContributions + 1)
@@ -175,7 +563,7 @@ export const startContribution = async (
         try {
             switch (p.contributionStep) {
                 case "DOWNLOADING": {
-                    onState({ step: "DOWNLOADING", message: "Downloading the latest contribution…" })
+                    onState(enrich({ step: "DOWNLOADING", message: "Downloading the latest contribution…" }, p.contributionProgress))
                     clog("DOWNLOADING: fetching", lastZkeyPath)
                     const t = performance.now()
                     const bytes = await downloadCeremonyArtifactToBytes(cf, bucketName, lastZkeyPath)
@@ -186,14 +574,12 @@ export const startContribution = async (
                     break
                 }
                 case "COMPUTING": {
-                    if (!downloadedZkey) {
-                        // Resumed mid-cycle without the in-memory bytes (e.g. reload) — re-download.
-                        clog("COMPUTING: no in-memory zkey (resumed) — re-downloading", lastZkeyPath)
-                        const bytes = await downloadCeremonyArtifactToBytes(cf, bucketName, lastZkeyPath)
-                        clog("COMPUTING: re-download done", `${bytes.byteLength} bytes`)
-                        downloadedZkey = (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
-                    }
-                    onState({ step: "COMPUTING", message: "Computing your contribution (this can take a while)…" })
+                    // Resumed mid-cycle without the in-memory bytes (e.g. reload) — re-download.
+                    clog("COMPUTING: no in-memory zkey (resumed) — re-downloading", lastZkeyPath)
+                    const bytes = await downloadCeremonyArtifactToBytes(cf, bucketName, lastZkeyPath)
+                    clog("COMPUTING: re-download done", `${bytes.byteLength} bytes`)
+                    downloadedZkey = (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
+                    onState(enrich({ step: "COMPUTING", message: "Computing your contribution (this can take a while)…" }, p.contributionProgress))
                     clog("COMPUTING: handing off to worker")
                     const result = await computeInWorker(downloadedZkey!, contributorId)
                     clog("COMPUTING: worker returned", `compute=${(result.computeTimeMs / 1000).toFixed(1)}s, out=${result.nextZkeyBytes.byteLength} bytes, hash=${result.contributionHash ? "present" : "MISSING"}`)
@@ -211,8 +597,8 @@ export const startContribution = async (
                     break
                 }
                 case "UPLOADING": {
-                    // Prefer resuming the server-side partial multipart upload (tempContributionData).
-                    let resumeData = p.tempContributionData
+                    // Never resume a partial multipart upload if the chain advanced while we were timed out.
+                    let resumeData = chainAdvanced ? undefined : p.tempContributionData
                     if (!contributedZkey) {
                         // Resumed at UPLOADING without the in-memory bytes (reload/timeout). The computed
                         // zKey and its entropy are gone and cannot be recovered, so regenerate a fresh
@@ -228,7 +614,7 @@ export const startContribution = async (
                         contributedZkey = result.nextZkeyBytes
                         resumeData = undefined // fresh bytes -> fresh multipart upload
                     }
-                    onState({ step: "UPLOADING", message: "Uploading your contribution…", uploadPercent: 0 })
+                    onState(enrich({ step: "UPLOADING", message: "Uploading your contribution…", uploadPercent: 0 }, p.contributionProgress))
                     clog("UPLOADING: starting", `${contributedZkey.byteLength} bytes -> ${nextZkeyPath}`)
                     await multiPartUploadFromData(
                         cf,
@@ -241,7 +627,7 @@ export const startContribution = async (
                         resumeData as any,
                         (completed, total) => {
                             clog("UPLOADING: chunk", `${completed}/${total}`)
-                            onState({ step: "UPLOADING", uploadPercent: Math.round((completed / total) * 100) })
+                            onState(enrich({ step: "UPLOADING", uploadPercent: Math.round((completed / total) * 100) }, p.contributionProgress))
                         }
                     )
                     contributedZkey = null
@@ -262,7 +648,7 @@ export const startContribution = async (
                         )
                     }
                     verifyRequested = true
-                    onState({ step: "VERIFYING", message: "Verifying your contribution on the server (this can take a while)…" })
+                    onState(enrich({ step: "VERIFYING", message: "Verifying your contribution on the server (this can take a while)…" }, p.contributionProgress))
                     const circuitRef = doc(db, `ceremonies/${ceremonyId}/circuits`, circuit.id)
                     const circuitSnap = await getDoc(circuitRef)
                     // verifyContribution needs a FirebaseDocumentInfo ({ id, ref, data }); build it from the circuit doc.
@@ -277,8 +663,40 @@ export const startContribution = async (
                     break
             }
         } catch (err) {
-            clog("STEP FAILED", { step: p.contributionStep, error: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined })
-            onState({ error: err instanceof Error ? err.message : String(err) })
+            const raw = err instanceof Error ? err.message : String(err)
+            const isStaleChainVerificationError =
+                p.contributionStep === "VERIFYING" && raw.includes("Unable to download the AWS S3 object")
+
+            if (isStaleChainVerificationError) {
+                try {
+                    await restartAfterStaleChain(p.contributionProgress)
+                    return
+                } catch (restartErr) {
+                    const restartMessage =
+                        restartErr instanceof Error ? restartErr.message : String(restartErr)
+                    clog("STEP FAILED: stale chain restart failed", { error: restartMessage })
+                    emitState(
+                        {
+                            step: p.contributionStep,
+                            status: "CONTRIBUTING",
+                            error:
+                                "Your contribution no longer matches the latest ceremony chain. " +
+                                "Click “Retry from latest zkey” to download the newest contribution and try again."
+                        },
+                        p.contributionProgress
+                    )
+                    if (p.contributionStep === "VERIFYING") verifyRequested = false
+                    return
+                }
+            }
+
+            clog("STEP FAILED", { step: p.contributionStep, error: raw, stack: err instanceof Error ? err.stack : undefined })
+            emitState({
+                step: p.contributionStep,
+                status: "CONTRIBUTING",
+                error: raw
+            }, p.contributionProgress)
+            if (p.contributionStep === "VERIFYING") verifyRequested = false
         } finally {
             inFlight = false
             // Re-read the LATEST participant state (from the server, not the local cache which may lag) and
@@ -301,18 +719,29 @@ export const startContribution = async (
     const unsub = onSnapshot(participantRef, async (snap) => {
         const p = (snap.data() as ContributionStateUpdate & { contributionStep?: string; contributionProgress?: number }) || {}
         clog("participant snapshot", { status: p.status, step: p.contributionStep, circuitProgress: p.contributionProgress })
-        onState({ status: p.status, step: p.contributionStep, circuitProgress: p.contributionProgress })
+
+        latestParticipantState = {
+            status: p.status,
+            step: p.contributionStep,
+            contributionProgress: p.contributionProgress
+        }
+        watchCircuitQueue(p.contributionProgress)
+        emitState({ status: p.status, step: p.contributionStep }, p.contributionProgress)
 
         const publishOnce = async () => {
             if (attested) return
             attested = true
-            onState({ status: p.status, step: p.contributionStep, message: "Contribution verified! Publishing your attestation…", uploadPercent: undefined })
+            onState(enrich({ status: "DONE", step: p.contributionStep, message: "Contribution verified! Publishing your attestation…", uploadPercent: undefined }, p.contributionProgress))
             try {
                 const gistUrl = await publishAttestation(ceremonyId)
-                onState({ message: "Contribution complete — thank you for contributing! 🎉", gistUrl })
+                onState(enrich({ status: "DONE", message: "Contribution complete — thank you for contributing! 🎉", gistUrl }, p.contributionProgress))
             } catch (err) {
-                // The contribution is complete and verified regardless; attestation publishing is optional.
-                onState({ message: "Contribution complete and verified. (Attestation publishing is unavailable.)", error: err instanceof Error ? err.message : String(err) })
+                // Contribution is verified; attestation publishing is optional — surface as info, not an error.
+                clog("attestation publish failed", err instanceof Error ? err.message : String(err))
+                onState(enrich({
+                    status: "DONE",
+                    message: "Contribution complete and verified. (Attestation publishing is unavailable.)"
+                }, p.contributionProgress))
             }
         }
 
@@ -328,8 +757,7 @@ export const startContribution = async (
             if (entering) return
             entering = true
             try {
-                const circuits = await loadCircuits(ceremonyId)
-                if ((p.contributionProgress ?? 0) < circuits.length) {
+                if ((p.contributionProgress ?? 0) < (circuits[circuits.length - 1]?.sequencePosition ?? totalCircuits)) {
                     clog("CONTRIBUTED: advancing to next circuit")
                     await progressToNextCircuitForContribution(cf, ceremonyId)
                 } else {
@@ -337,10 +765,15 @@ export const startContribution = async (
                     await publishOnce()
                 }
             } catch (err) {
-                onState({ error: err instanceof Error ? err.message : String(err) })
+                onState(enrich({ error: err instanceof Error ? err.message : String(err) }, p.contributionProgress))
             } finally {
                 entering = false
             }
+            return
+        }
+
+        if (p.status === "TIMEDOUT") {
+            await handleTimedOut(p as HandleData)
             return
         }
 
@@ -348,13 +781,32 @@ export const startContribution = async (
         // backend's coordinateCeremonyParticipant moves READY -> CONTRIBUTING and the normal flow resumes.
         if (p.status === "EXHUMED" && !resuming) {
             resuming = true
+            downloadedZkey = null
+            contributedZkey = null
+            lastCompletedContributions = null
+            lastCircuitProgress = undefined
             clog("EXHUMED: resuming contribution after timeout expiration")
+            emitState(
+                {
+                    status: "EXHUMED",
+                    step: "DOWNLOADING",
+                    message: "Timeout cleared — preparing to download the latest contribution…",
+                    timedOut: false,
+                    error: undefined
+                },
+                p.contributionProgress
+            )
             try {
                 await resumeContributionAfterTimeoutExpiration(cf, ceremonyId)
                 clog("EXHUMED: resume requested — waiting for READY -> CONTRIBUTING")
+                const fresh = await getDocFromServer(participantRef)
+                const fp = (fresh.data() as HandleData) || {}
+                if (fp.status === "CONTRIBUTING" && fp.contributionStep === "DOWNLOADING") {
+                    void handle(fp)
+                }
             } catch (err) {
                 clog("EXHUMED resume failed", err instanceof Error ? err.message : String(err))
-                onState({ error: err instanceof Error ? err.message : String(err) })
+                onState(enrich({ error: err instanceof Error ? err.message : String(err) }, p.contributionProgress))
             } finally {
                 resuming = false
             }
@@ -371,7 +823,7 @@ export const startContribution = async (
                 clog("entered circuit — waiting for CONTRIBUTING")
             } catch (err) {
                 clog("progressToNextCircuitForContribution failed", err instanceof Error ? err.message : String(err))
-                onState({ error: err instanceof Error ? err.message : String(err) })
+                onState(enrich({ error: err instanceof Error ? err.message : String(err) }, p.contributionProgress))
             } finally {
                 entering = false
             }
@@ -381,7 +833,11 @@ export const startContribution = async (
         await handle(p as HandleData)
     })
 
-    return unsub
+    return () => {
+        unsub()
+        circuitQueueUnsub?.()
+        if (timeoutRetryTimer) clearTimeout(timeoutRetryTimer)
+    }
 }
 
 // Re-export to advance circuits where the UI needs it (used when a circuit completes and more remain).
