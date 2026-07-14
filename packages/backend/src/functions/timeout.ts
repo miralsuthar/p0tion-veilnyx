@@ -27,9 +27,13 @@ dotenv.config()
 // than, the contribution-time window. Sized to tolerate a few missed ~15s client heartbeats plus the
 // 1-minute cron granularity.
 const LIVENESS_THRESHOLD_MS = 90000
-// Penalty applied to a liveness (tab-gone) timeout. Zero, because the contributor didn't misbehave — they
-// left or crashed; a returning contributor (e.g. accidental close) should be able to rejoin immediately.
+// Penalty applied to a liveness (tab-gone) or voluntary-leave timeout. Zero, because the contributor didn't
+// misbehave — they left or crashed; a returning contributor (e.g. accidental close) should rejoin at once.
 const LIVENESS_TIMEOUT_PENALTY_MS = 0
+// Grace window after a voluntary leave signal (navigator.sendBeacon on tab close) before the slot is
+// reclaimed. Long enough that a refresh / accidental close that re-opens and heartbeats (which clears the
+// leave signal) keeps its slot; short enough that a genuine close hands the slot over quickly.
+const BEACON_LEAVE_GRACE_MS = 20000
 
 /**
  * Check and remove the current contributor if it doesn't complete the contribution on the specified amount of time.
@@ -121,8 +125,13 @@ export const checkAndRemoveBlockingContributor = functions
                                 printLog(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA.message, LogLevel.WARN)
                             else {
                                 // Extract participant data.
-                                const { contributionStartedAt, verificationStartedAt, contributionStep, lastSeenAt } =
-                                    participant.data()!
+                                const {
+                                    contributionStartedAt,
+                                    verificationStartedAt,
+                                    contributionStep,
+                                    lastSeenAt,
+                                    leaveRequestedAt
+                                } = participant.data()!
 
                                 // Case (C).
 
@@ -161,6 +170,18 @@ export const checkAndRemoveBlockingContributor = functions
                                     heartbeatIsForCurrentTurn &&
                                     Number(lastSeenAt) + LIVENESS_THRESHOLD_MS < currentServerTimestamp
 
+                                // Voluntary leave (sendBeacon on tab close): reclaim after the grace window,
+                                // unless a heartbeat cancelled it (heartbeatCurrentContributor clears
+                                // leaveRequestedAt). Same current-turn guard so a stale leave from a prior
+                                // turn can't fire.
+                                const leaveIsForCurrentTurn =
+                                    typeof leaveRequestedAt === "number" &&
+                                    Number(leaveRequestedAt) > 0 &&
+                                    Number(leaveRequestedAt) >= Number(contributionStartedAt)
+                                const leaveGraceExpired =
+                                    leaveIsForCurrentTurn &&
+                                    Number(leaveRequestedAt) + BEACON_LEAVE_GRACE_MS < currentServerTimestamp
+
                                 // Assign the timeout type.
                                 let timeoutType: string = ""
                                 let isLivenessTimeout = false
@@ -174,13 +195,14 @@ export const checkAndRemoveBlockingContributor = functions
                                 )
                                     timeoutType = TimeoutType.BLOCKING_CONTRIBUTION
 
-                                // If the contribution-time window has NOT yet fired but the tab is gone
-                                // (liveness), reclaim the slot anyway — with the short liveness penalty.
-                                // Only for the client-driven steps; VERIFYING is server-side (see the cloud
+                                // If the contribution-time window has NOT yet fired but the contributor is
+                                // gone — tab stopped heartbeating (liveness) or explicitly left (beacon,
+                                // past grace) — reclaim the slot anyway with the short (zero) penalty. Only
+                                // for the client-driven steps; VERIFYING is server-side (see the cloud
                                 // function window below).
                                 if (
                                     !timeoutType &&
-                                    livenessExpired &&
+                                    (livenessExpired || leaveGraceExpired) &&
                                     (contributionStep === ParticipantContributionStep.DOWNLOADING ||
                                         contributionStep === ParticipantContributionStep.COMPUTING ||
                                         contributionStep === ParticipantContributionStep.UPLOADING)

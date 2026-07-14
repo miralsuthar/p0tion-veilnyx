@@ -65,12 +65,16 @@ NEXT_PUBLIC_FIREBASE_APP_ID=…
 NEXT_PUBLIC_CEREMONY_BUCKET_POSTFIX=<same value as backend CONFIG_CEREMONY_BUCKET_POSTFIX>
 NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB=<same value as backend CONFIG_STREAM_CHUNK_SIZE_IN_MB, e.g. 50>
 NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION=<verifycontribution V2 function URL, e.g. https://verifycontribution-XXXX-ew.a.run.app>
+NEXT_PUBLIC_FIREBASE_CF_URL_RELEASE_CONTRIBUTOR=<releaseContributorOnLeave HTTP function URL, e.g. https://releasecontributoronleave-XXXX-ew.a.run.app>
 ```
 > `NEXT_PUBLIC_CEREMONY_BUCKET_POSTFIX` and `NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB` **must match the
 > backend's** values, or download/upload targets the wrong bucket / chunking.
 > `NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION` is the **direct URL of the `verifycontribution` V2
 > function** (the client must invoke it, as the CLI does). Find it in Firebase Console → Functions →
 > `verifycontribution` (the `…run.app` URL), or `firebase functions:list`.
+> `NEXT_PUBLIC_FIREBASE_CF_URL_RELEASE_CONTRIBUTOR` is the **direct URL of the `releaseContributorOnLeave`
+> HTTP function** — the target of the tab-close leave beacon (graceful slot release). Find it the same way.
+> **Optional**: if unset, graceful release is disabled and the liveness heartbeat window is the only backstop.
 
 ## C. Deploy the backend (Cloud Functions)
 

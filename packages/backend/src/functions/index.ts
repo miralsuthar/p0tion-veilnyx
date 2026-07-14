@@ -17,6 +17,7 @@ export {
     progressToNextCircuitForContribution,
     restartCurrentCircuitContribution,
     heartbeatCurrentContributor,
+    releaseContributorOnLeave,
     checkAndPrepareCoordinatorForFinalization
 } from "./participant"
 export {

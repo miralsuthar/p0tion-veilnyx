@@ -562,7 +562,80 @@ export const heartbeatCurrentContributor = functions
         if (status !== ParticipantStatus.CONTRIBUTING) return
 
         const now = getCurrentServerTimestampInMillis()
-        await participantDoc.ref.set({ lastSeenAt: now, lastUpdated: now }, { merge: true })
+        // Clear any pending leave signal: an active heartbeat proves the contributor is present, so a
+        // beacon fired on a refresh / accidental close (and re-opened within the grace window) is cancelled
+        // here — the slot is kept rather than reclaimed.
+        await participantDoc.ref.set(
+            { lastSeenAt: now, leaveRequestedAt: FieldValue.delete(), lastUpdated: now },
+            { merge: true }
+        )
+    })
+
+/**
+ * Signal that the current contributor is leaving (tab close), so the backend can reclaim the slot after a
+ * short grace window instead of waiting the full contribution-time (or liveness) window.
+ * @dev This is an HTTP function (not a callable) because it is invoked via navigator.sendBeacon on
+ * `pagehide`, which cannot set an Authorization header — so the Firebase ID token travels in the POST body
+ * and is verified here. It only records `leaveRequestedAt`; the actual promotion (after the grace window,
+ * unless a heartbeat cancels it) happens in checkAndRemoveBlockingContributor. A contributor can only mark
+ * their own participant doc (uid derived from the verified token), so there is no cross-contributor abuse.
+ */
+export const releaseContributorOnLeave = functions
+    .region("europe-west1")
+    .runWith({
+        memory: "256MB"
+    })
+    .https.onRequest(async (req, res): Promise<void> => {
+        // sendBeacon posts a text/plain body (a CORS "simple request" — no preflight). Allow any origin:
+        // the body is authenticated by a Firebase ID token and the response is never read client-side.
+        res.set("Access-Control-Allow-Origin", "*")
+        res.set("Access-Control-Allow-Methods", "POST, OPTIONS")
+        res.set("Access-Control-Allow-Headers", "Content-Type")
+
+        if (req.method === "OPTIONS") {
+            res.status(204).send("")
+            return
+        }
+        if (req.method !== "POST") {
+            res.status(405).send("Method Not Allowed")
+            return
+        }
+
+        try {
+            // sendBeacon delivers the body as raw text; Firebase may also pre-parse it to an object.
+            const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {}
+            const { ceremonyId, idToken } = body
+
+            if (!ceremonyId || !idToken) {
+                res.status(400).send("Missing ceremonyId or idToken")
+                return
+            }
+
+            // Verify the caller — the ID token is in the body because sendBeacon can't send headers.
+            const decoded = await admin.auth().verifyIdToken(idToken)
+            const userId = decoded.uid
+
+            const participantDoc = await getDocumentById(getParticipantsCollectionPath(ceremonyId), userId)
+            const participantData = participantDoc.data()
+
+            // Only meaningful while actively contributing; otherwise a no-op (still 204 so the beacon counts
+            // as delivered and the browser doesn't retry).
+            if (participantData && participantData.status === ParticipantStatus.CONTRIBUTING) {
+                const now = getCurrentServerTimestampInMillis()
+                await participantDoc.ref.set({ leaveRequestedAt: now, lastUpdated: now }, { merge: true })
+                printLog(`Participant ${userId} signalled leave for ceremony ${ceremonyId}`, LogLevel.DEBUG)
+            }
+
+            res.status(204).send("")
+        } catch (err) {
+            // Best-effort endpoint — never surface an error to the (ignored) beacon response; the liveness
+            // heartbeat window remains the backstop if this fails.
+            printLog(
+                `releaseContributorOnLeave error: ${err instanceof Error ? err.message : String(err)}`,
+                LogLevel.WARN
+            )
+            res.status(204).send("")
+        }
     })
 
 /**

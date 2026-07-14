@@ -42,6 +42,9 @@ const CHUNK_SIZE_MB = Number(process.env.NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB ?? 
 const HEARTBEAT_INTERVAL_MS = 15000
 // Direct URL of the verifycontribution V2 Cloud Function (the CLI reads FIREBASE_CF_URL_VERIFY_CONTRIBUTION).
 const VERIFY_CF_URL = process.env.NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION ?? ""
+// Direct URL of the releaseContributorOnLeave HTTP function — target of the tab-close leave beacon.
+// Optional: if unset, graceful release is disabled and the liveness heartbeat window is the only backstop.
+const RELEASE_URL = process.env.NEXT_PUBLIC_FIREBASE_CF_URL_RELEASE_CONTRIBUTOR ?? ""
 
 // Verbose diagnostics — logs only NON-SECRET facts (steps, sizes, timings, URLs, errors). No entropy
 // ever reaches this module, so nothing here can leak it.
@@ -335,13 +338,59 @@ export const startContribution = async (
         onState(enrich(update, progress ?? update.circuitProgress))
     }
 
+    // Cached ID token for the leave beacon: sendBeacon can't send an auth header, and getIdToken() is async
+    // while `pagehide` needs the token synchronously — so keep a fresh copy, refreshed on each heartbeat.
+    let cachedIdToken: string | null = null
+    const refreshIdToken = async () => {
+        try {
+            cachedIdToken = await authUser.getIdToken()
+        } catch (err) {
+            clog("token refresh failed (keeping previous)", err instanceof Error ? err.message : String(err))
+        }
+    }
+    void refreshIdToken() // prime before the first CONTRIBUTING snapshot
+
+    // On tab close, sendBeacon a leave signal so the backend reclaims the slot after a short grace window
+    // instead of waiting the full liveness/contribution window. The (cached) ID token goes in the text/plain
+    // body (a CORS "simple request" — no preflight). Fires on `pagehide` ONLY — not visibilitychange, which
+    // also fires on a harmless tab switch. A refresh also fires pagehide, but re-opening heartbeats and the
+    // heartbeat clears the leave signal, so the slot is kept.
+    const sendLeaveBeacon = () => {
+        if (!RELEASE_URL || !cachedIdToken || typeof navigator === "undefined" || !navigator.sendBeacon) return
+        try {
+            const body = new Blob([JSON.stringify({ ceremonyId, idToken: cachedIdToken })], { type: "text/plain" })
+            navigator.sendBeacon(RELEASE_URL, body)
+        } catch {
+            // best-effort — the liveness heartbeat window is the backstop
+        }
+    }
+    // bfcache restore: fire a heartbeat at once to cancel any leave beacon sent on the preceding hide.
+    const onPageShow = () => {
+        if (heartbeatTimer) void heartbeatCurrentContributor(cf, ceremonyId).catch(() => undefined)
+    }
+    let beaconRegistered = false
+    const registerBeacon = () => {
+        if (beaconRegistered || typeof window === "undefined") return
+        beaconRegistered = true
+        window.addEventListener("pagehide", sendLeaveBeacon)
+        window.addEventListener("pageshow", onPageShow)
+    }
+    const unregisterBeacon = () => {
+        if (!beaconRegistered || typeof window === "undefined") return
+        beaconRegistered = false
+        window.removeEventListener("pagehide", sendLeaveBeacon)
+        window.removeEventListener("pageshow", onPageShow)
+    }
+
     // Liveness heartbeat: while CONTRIBUTING, ping the backend every HEARTBEAT_INTERVAL_MS from the MAIN
     // thread (it keeps firing during the long COMPUTING step, which runs in a Web Worker). This lets the
     // backend reclaim the slot within ~1-2 min if the tab is closed/crashes, instead of holding it for the
     // full contribution-time window. Best-effort — a failed ping is ignored and retried on the next tick.
     const startHeartbeat = () => {
         if (heartbeatTimer) return
+        registerBeacon()
         const beat = () => {
+            void refreshIdToken() // keep the token fresh for the leave beacon
             void heartbeatCurrentContributor(cf, ceremonyId).catch((err) => {
                 clog("heartbeat failed (will retry next tick)", err instanceof Error ? err.message : String(err))
             })
@@ -354,6 +403,7 @@ export const startContribution = async (
             clearInterval(heartbeatTimer)
             heartbeatTimer = null
         }
+        unregisterBeacon()
     }
 
     /** Re-read circuit queue state from the server before each step (critical after timeout resume). */
