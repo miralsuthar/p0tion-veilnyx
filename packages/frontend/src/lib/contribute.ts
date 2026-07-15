@@ -43,6 +43,15 @@ const CHUNK_SIZE_MB = Number(process.env.NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB ?? 
 // missed pings don't trip the liveness timeout. Fired from the main thread, so it keeps beating during the
 // long in-worker COMPUTING step.
 const HEARTBEAT_INTERVAL_MS = 15000
+// Contribution step ordering, for the no-going-backward guard (a stale/reordered snapshot reporting an
+// earlier step must not re-run it and over-advance the machine).
+const STEP_ORDER: Record<string, number> = {
+    DOWNLOADING: 1,
+    COMPUTING: 2,
+    UPLOADING: 3,
+    VERIFYING: 4,
+    COMPLETED: 5
+}
 // Direct URL of the verifycontribution V2 Cloud Function (the CLI reads FIREBASE_CF_URL_VERIFY_CONTRIBUTION).
 const VERIFY_CF_URL = process.env.NEXT_PUBLIC_FIREBASE_CF_URL_VERIFY_CONTRIBUTION ?? ""
 // Direct URL of the releaseContributorOnLeave HTTP function — target of the tab-close leave beacon.
@@ -328,6 +337,8 @@ export const startContribution = async (
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null
     let recoveringTimeout = false
     let lastDrivenKey: string | null = null // (status, step, progress) last used to DRIVE the state machine
+    let attemptStartedAt: number | undefined // contributionStartedAt of the attempt the backward-guard tracks
+    let highestStepRank = 0 // highest step rank driven for the current attempt (no-going-backward guard)
     let lastCompletedContributions: number | null = null
     let lastCircuitProgress: number | undefined
     let latestParticipantState: {
@@ -716,6 +727,14 @@ export const startContribution = async (
                     clog("UPLOADING: done, progressed to next step")
                     break
                 }
+                case "COMPLETED":
+                    // Recovery: handle() only runs while status is CONTRIBUTING (guard above), so a COMPLETED
+                    // step here means the step over-advanced past VERIFYING — a duplicated
+                    // progressToNextContributionStep (e.g. a stale/reordered UPLOADING snapshot re-running the
+                    // upload case) while verification never finalized. The zKey was already uploaded, so
+                    // finalize by verifying it, identical to the VERIFYING path below.
+                    clog("COMPLETED while CONTRIBUTING — recovering by triggering verification")
+                    // falls through
                 case "VERIFYING": {
                     // The client must INVOKE the verifycontribution V2 Cloud Function (as the CLI does);
                     // it does not run on its own. It downloads the uploaded zKey and verifies it server-side.
@@ -823,6 +842,32 @@ export const startContribution = async (
             clog("snapshot: no meaningful state change — not re-driving", { drivingKey })
             return
         }
+
+        // No-going-backward guard: within one contribution attempt (same contributionStartedAt), never
+        // re-drive an EARLIER step than the highest already driven. A stale/reordered snapshot reporting an
+        // older step (e.g. UPLOADING arriving after VERIFYING) would otherwise re-run that step and call
+        // progressToNextContributionStep again, over-advancing to COMPLETED (the stuck CONTRIBUTING|COMPLETED
+        // state). A genuine restart / timeout-resume / next circuit changes contributionStartedAt (or
+        // progress), which resets the tracker. Guarded to a numeric contributionStartedAt, so older
+        // participant docs without it are unaffected. Runs BEFORE lastDrivenKey is committed, so a blocked
+        // stale snapshot never poisons the dedupe key.
+        const startedAt = (p as { contributionStartedAt?: number }).contributionStartedAt
+        const stepRank = STEP_ORDER[p.contributionStep ?? ""] ?? 0
+        if (p.status === "CONTRIBUTING" && stepRank > 0 && typeof startedAt === "number") {
+            if (startedAt !== attemptStartedAt) {
+                attemptStartedAt = startedAt
+                highestStepRank = stepRank
+            } else if (stepRank < highestStepRank) {
+                clog("snapshot: ignoring stale backward step (same attempt)", {
+                    step: p.contributionStep,
+                    highestStepRank
+                })
+                return
+            } else {
+                highestStepRank = stepRank
+            }
+        }
+
         lastDrivenKey = drivingKey
 
         const publishOnce = async () => {
