@@ -63,8 +63,11 @@ const fetchWithRetry = async (
 // Max byte-range GETs in flight when downloading an artifact. Like the upload pool, this turns a single
 // serial GET into a parallel, bandwidth-bound transfer.
 export const DOWNLOAD_RANGE_CONCURRENCY = 6
-// Size of each parallel download range (MB).
-export const DOWNLOAD_RANGE_SIZE_MB = 32
+// Size of each parallel download range (MB). Sized so typical ceremony zkeys (tens of MB, up to ~100MB)
+// split into several ranges instead of one serial GET: at 20MB a ~44MB zkey is 3 ranges, a 100MB zkey ~5.
+// The final range is just the remainder (the loop clamps it). A larger value (e.g. 32-50) would leave a
+// ~44MB file as 1-2 ranges = effectively serial.
+export const DOWNLOAD_RANGE_SIZE_MB = 20
 
 /**
  * Download a ceremony artifact fully into memory via the presigned GET URL (no disk), fetching byte-ranges

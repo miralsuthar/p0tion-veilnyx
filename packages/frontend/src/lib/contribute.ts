@@ -35,7 +35,10 @@ const cf = functions as unknown as Functions
 
 // Ceremony deploy config that the CLI reads from process.env — surfaced to the browser via NEXT_PUBLIC.
 const BUCKET_POSTFIX = process.env.NEXT_PUBLIC_CEREMONY_BUCKET_POSTFIX ?? ""
-const CHUNK_SIZE_MB = Number(process.env.NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB ?? "50")
+// Multipart upload chunk size (MB). 20MB splits a ~44MB zkey into 3 parts (last = remainder) so the
+// upload pool actually parallelises; at 50MB such a file is a single PUT. NB: the deployed env var
+// NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB overrides this default — set it to 20 too, or unset it to inherit.
+const CHUNK_SIZE_MB = Number(process.env.NEXT_PUBLIC_STREAM_CHUNK_SIZE_IN_MB ?? "20")
 // Liveness heartbeat interval. Must stay well below the backend LIVENESS_THRESHOLD_MS (90s) so a couple of
 // missed pings don't trip the liveness timeout. Fired from the main thread, so it keeps beating during the
 // long in-worker COMPUTING step.
