@@ -324,6 +324,7 @@ export const startContribution = async (
     let timeoutRetryTimer: ReturnType<typeof setTimeout> | null = null
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null
     let recoveringTimeout = false
+    let lastDrivenKey: string | null = null // (status, step, progress) last used to DRIVE the state machine
     let lastCompletedContributions: number | null = null
     let lastCircuitProgress: number | undefined
     let latestParticipantState: {
@@ -808,6 +809,18 @@ export const startContribution = async (
         // Heartbeat only while actively contributing; any other state (queued, timed out, done) stops it.
         if (p.status === "CONTRIBUTING") startHeartbeat()
         else stopHeartbeat()
+
+        // Only DRIVE the state machine on a real (status, step, progress) transition. Any snapshot that
+        // leaves that triple unchanged — a liveness/lastUpdated write, or any other non-transition edit —
+        // must NOT re-enter the status branches or handle(); re-driving an unchanged step is what caused
+        // double-compute and the verify-retry storm. Legitimate progress always changes the triple; the
+        // in-step continuation (COMPUTING->UPLOADING etc.) is driven by pendingRecheck, not by this listener.
+        const drivingKey = `${p.status ?? ""}|${p.contributionStep ?? ""}|${p.contributionProgress ?? ""}`
+        if (drivingKey === lastDrivenKey) {
+            clog("snapshot: no meaningful state change — not re-driving", { drivingKey })
+            return
+        }
+        lastDrivenKey = drivingKey
 
         const publishOnce = async () => {
             if (attested) return

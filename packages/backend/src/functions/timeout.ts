@@ -125,13 +125,17 @@ export const checkAndRemoveBlockingContributor = functions
                                 printLog(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA.message, LogLevel.WARN)
                             else {
                                 // Extract participant data.
-                                const {
-                                    contributionStartedAt,
-                                    verificationStartedAt,
-                                    contributionStep,
-                                    lastSeenAt,
-                                    leaveRequestedAt
-                                } = participant.data()!
+                                const { contributionStartedAt, verificationStartedAt, contributionStep } =
+                                    participant.data()!
+
+                                // Liveness (lastSeenAt) and voluntary-leave (leaveRequestedAt) live in a
+                                // separate subcollection doc (participants/{uid}/liveness/current) so the
+                                // heartbeat never wakes the contributor's participant onSnapshot listener.
+                                // Read them from there.
+                                const livenessData =
+                                    (await participant.ref.collection("liveness").doc("current").get()).data() || {}
+                                const lastSeenAt = livenessData.lastSeenAt
+                                const leaveRequestedAt = livenessData.leaveRequestedAt
 
                                 // Case (C).
 

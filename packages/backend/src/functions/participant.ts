@@ -562,13 +562,15 @@ export const heartbeatCurrentContributor = functions
         if (status !== ParticipantStatus.CONTRIBUTING) return
 
         const now = getCurrentServerTimestampInMillis()
-        // Clear any pending leave signal: an active heartbeat proves the contributor is present, so a
-        // beacon fired on a refresh / accidental close (and re-opened within the grace window) is cancelled
-        // here — the slot is kept rather than reclaimed.
-        await participantDoc.ref.set(
-            { lastSeenAt: now, leaveRequestedAt: FieldValue.delete(), lastUpdated: now },
-            { merge: true }
-        )
+        // Write liveness to a SEPARATE subcollection doc (participants/{uid}/liveness/current), NEVER the
+        // participant doc: a write to the participant doc wakes the contributor's onSnapshot listener and
+        // re-drives the contribution state machine (that caused double-compute + verify-retry storms). Also
+        // clears any pending leave signal — an active heartbeat proves the tab is present, so a beacon fired
+        // on a refresh / accidental close that re-opened within the grace window is cancelled here.
+        await participantDoc.ref
+            .collection("liveness")
+            .doc("current")
+            .set({ lastSeenAt: now, leaveRequestedAt: FieldValue.delete() }, { merge: true })
     })
 
 /**
@@ -622,7 +624,12 @@ export const releaseContributorOnLeave = functions
             // as delivered and the browser doesn't retry).
             if (participantData && participantData.status === ParticipantStatus.CONTRIBUTING) {
                 const now = getCurrentServerTimestampInMillis()
-                await participantDoc.ref.set({ leaveRequestedAt: now, lastUpdated: now }, { merge: true })
+                // Same separate liveness doc as the heartbeat — never the participant doc (see heartbeat) —
+                // so signalling a leave doesn't itself wake the contributor's state machine.
+                await participantDoc.ref
+                    .collection("liveness")
+                    .doc("current")
+                    .set({ leaveRequestedAt: now }, { merge: true })
                 printLog(`Participant ${userId} signalled leave for ceremony ${ceremonyId}`, LogLevel.DEBUG)
             }
 
