@@ -527,6 +527,23 @@ export const verifycontribution = functionsV2.https.onCall(
             const isContributing = status === ParticipantStatus.CONTRIBUTING
             const isUsingVM = cfOrVm === CircuitContributionVerificationMechanism.VM && !!vmInstanceId
 
+            // Idempotency guard against a re-invoked verification (e.g. a page reload during VERIFYING that
+            // re-fires verifyContribution after the first call already completed). Once the contribution is
+            // finalized, refreshParticipantAfterContributionVerification flips status CONTRIBUTING ->
+            // CONTRIBUTED and stamps the contribution's `doc`. A second verify would then find zero staged
+            // contributions (hash + computationTime + no doc) and throw
+            // SE_VERIFICATION_NO_PARTICIPANT_CONTRIBUTION_DATA (500). status and that `doc` are written in the
+            // same batch, so status !== CONTRIBUTING here means it is already verified: return a no-op instead
+            // of re-running verification and 500-ing. Skipped when finalizing (coordinator path, where the
+            // status is intentionally not CONTRIBUTING).
+            if (!isFinalizing && !isContributing) {
+                printLog(
+                    `verifycontribution no-op for participant ${participantDoc.id}: status is ${status} (not CONTRIBUTING) — contribution already verified/finalized`,
+                    LogLevel.WARN
+                )
+                return null
+            }
+
             // Prepare state.
             let isContributionValid = false
             let verifyCloudFunctionExecutionTime = 0 // time spent while executing the verify contribution cloud function.
