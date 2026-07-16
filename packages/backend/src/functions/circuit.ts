@@ -509,7 +509,8 @@ export const verifycontribution = functionsV2.https.onCall(
 
             // Extract documents data.
             const { state } = ceremonyDoc.data()!
-            const { status, contributions, verificationStartedAt, contributionStartedAt } = participantDoc.data()!
+            const { status, contributionStep, contributions, verificationStartedAt, contributionStartedAt } =
+                participantDoc.data()!
             const { waitingQueue, prefix, avgTimings, verification, files } = circuitDoc.data()!
             const { completedContributions, failedContributions } = waitingQueue
             const {
@@ -525,6 +526,7 @@ export const verifycontribution = functionsV2.https.onCall(
             // Define pre-conditions.
             const isFinalizing = state === CeremonyState.CLOSED && request.auth && request.auth.token.coordinator // true only when the coordinator verifies the final contributions.
             const isContributing = status === ParticipantStatus.CONTRIBUTING
+            const isVerifying = contributionStep === ParticipantContributionStep.VERIFYING
             const isUsingVM = cfOrVm === CircuitContributionVerificationMechanism.VM && !!vmInstanceId
 
             // Idempotency guard against a re-invoked verification (e.g. a page reload during VERIFYING that
@@ -533,12 +535,14 @@ export const verifycontribution = functionsV2.https.onCall(
             // CONTRIBUTED and stamps the contribution's `doc`. A second verify would then find zero staged
             // contributions (hash + computationTime + no doc) and throw
             // SE_VERIFICATION_NO_PARTICIPANT_CONTRIBUTION_DATA (500). status and that `doc` are written in the
-            // same batch, so status !== CONTRIBUTING here means it is already verified: return a no-op instead
-            // of re-running verification and 500-ing. Skipped when finalizing (coordinator path, where the
-            // status is intentionally not CONTRIBUTING).
-            if (!isFinalizing && !isContributing) {
+            // same batch, so (status, step) !== (CONTRIBUTING, VERIFYING) here means it is already verified or
+            // out of step: return a no-op instead of re-running verification and 500-ing. Gating on the
+            // VERIFYING step too rejects a re-fire while the participant is still in DOWNLOADING/COMPUTING/
+            // UPLOADING. Skipped when finalizing (coordinator path, where the status is intentionally not
+            // CONTRIBUTING).
+            if (!isFinalizing && !(isContributing && isVerifying)) {
                 printLog(
-                    `verifycontribution no-op for participant ${participantDoc.id}: status is ${status} (not CONTRIBUTING) — contribution already verified/finalized`,
+                    `verifycontribution no-op for participant ${participantDoc.id}: status is ${status}, step is ${contributionStep} (expected CONTRIBUTING/VERIFYING) — contribution already verified or out of step`,
                     LogLevel.WARN
                 )
                 return null
