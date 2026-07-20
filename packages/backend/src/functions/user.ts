@@ -9,6 +9,36 @@ import { logAndThrowError, makeError, printLog, SPECIFIC_ERRORS } from "../lib/e
 import { LogLevel } from "../types/enums"
 
 dotenv.config()
+
+/** Fallback minimum GitHub account age (30 days) used when GITHUB_MINIMUM_AGE is not configured. */
+const DEFAULT_GITHUB_MINIMUM_AGE_MS = 2592000000
+
+/**
+ * Fetch the creation date of a GitHub account.
+ * @param githubUserId <string> the numeric GitHub user id (providerData[0].uid).
+ * @returns <Promise<Date>> when the account was created.
+ * @dev throws on any transport/API failure so the caller can decide how to treat an inconclusive
+ * result — a GitHub outage or rate limit must never be mistaken for a too-young account.
+ */
+const getGitHubAccountCreationDate = async (githubUserId: string): Promise<Date> => {
+    const token = process.env.GITHUB_ACCESS_TOKEN
+    const response = await fetch(`https://api.github.com/user/${githubUserId}`, {
+        method: "GET",
+        headers: token ? { Authorization: `token ${token}` } : {}
+    })
+
+    if (response.status !== 200)
+        throw new Error(`GitHub API returned status ${response.status} for user ${githubUserId}`)
+
+    const { created_at: createdAt } = (await response.json()) as any
+    const creationDate = new Date(createdAt)
+
+    if (!createdAt || Number.isNaN(creationDate.getTime()))
+        throw new Error(`GitHub API returned an unparseable created_at for user ${githubUserId}`)
+
+    return creationDate
+}
+
 /**
  * Record the authenticated user information inside the Firestore DB upon authentication.
  * @dev the data is recorded in a new document in the `users` collection.
@@ -44,12 +74,60 @@ export const registerAuthUser = functions
         const encodedDisplayName =
             user.displayName === "Null" || user.displayName === null ? user.uid : encode(displayName)
 
-        // Store the avatar URL of a contributor.
-        // Sign-up requires a GitHub account and nothing more: the anti-sybil reputation gate
-        // (minimum followers/following/public repos/account age) has been removed deliberately.
-        // The avatar now comes from the provider profile rather than a GitHub API lookup, so no
-        // GITHUB_ACCESS_TOKEN or api.github.com round-trip is involved in the sign-up path.
+        // Store the avatar URL of a contributor. It comes from the provider profile rather than a
+        // GitHub API lookup, so it stays correct even when the age check below is inconclusive.
         const avatarUrl: string = photoURL || user.providerData[0]?.photoURL || ""
+
+        // Anti-sybil: the GitHub account must be at least GITHUB_MINIMUM_AGE old.
+        //
+        // This is the ONLY remaining reputation requirement — the minimum followers / following /
+        // public repos thresholds were removed deliberately, as they rejected plenty of legitimate
+        // contributors. Account age is kept because it is the one signal a freshly-minted sybil
+        // account cannot manufacture on demand.
+        //
+        // Coordinators are exempt, and a definitive "too young" verdict is the ONLY condition that
+        // rejects a sign-up. An inconclusive check (GitHub down, rate limited, missing token) logs a
+        // warning and lets the user through: previously any such error deleted the Firebase user,
+        // which silently destroyed legitimate accounts whenever GitHub hiccuped.
+        const isCoordinator =
+            !!email &&
+            (email.endsWith(`@${process.env.CUSTOM_CLAIMS_COORDINATOR_EMAIL_ADDRESS_OR_DOMAIN}`) ||
+                email === process.env.CUSTOM_CLAIMS_COORDINATOR_EMAIL_ADDRESS_OR_DOMAIN)
+
+        if (!isCoordinator && user.providerData.length > 0 && user.providerData[0].providerId === "github.com") {
+            const minimumAge = Number(process.env.GITHUB_MINIMUM_AGE) || DEFAULT_GITHUB_MINIMUM_AGE_MS
+            if (!process.env.GITHUB_MINIMUM_AGE)
+                printLog(
+                    `GITHUB_MINIMUM_AGE is not configured; falling back to ${DEFAULT_GITHUB_MINIMUM_AGE_MS}ms`,
+                    LogLevel.WARN
+                )
+
+            let creationDate: Date | undefined
+            try {
+                creationDate = await getGitHubAccountCreationDate(user.providerData[0].uid)
+            } catch (error: any) {
+                // Inconclusive — allow the sign-up rather than delete a possibly-legitimate user.
+                printLog(
+                    `Could not verify the GitHub account age for user ${uid}; allowing sign-up. ${error}`,
+                    LogLevel.WARN
+                )
+            }
+
+            if (creationDate && creationDate.getTime() > Date.now() - minimumAge) {
+                const minimumAgeInDays = Math.round(minimumAge / 86400000)
+                // Definitively too young: remove the account so it cannot hold a ceremony slot.
+                await admin.auth().deleteUser(user.uid)
+                logAndThrowError(
+                    makeError(
+                        "permission-denied",
+                        `The GitHub account is too new to sign up. It must be at least ${minimumAgeInDays} days old.`,
+                        `The GitHub account for user ${uid} was created on ${creationDate.toISOString()}, which is less than the required ${minimumAgeInDays} days. Please contact the administrator if you think this is a mistake.`
+                    )
+                )
+            }
+
+            printLog(`GitHub account age check passed for user ${uid}`, LogLevel.DEBUG)
+        }
         // Set document (nb. we refer to providerData[0] because we use Github OAuth provider only).
         // In future releases we might want to loop through the providerData array as we support
         // more providers.
