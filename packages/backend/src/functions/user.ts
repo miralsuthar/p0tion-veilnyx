@@ -2,9 +2,9 @@ import * as functions from "firebase-functions"
 import { UserRecord } from "firebase-functions/v1/auth"
 import admin from "firebase-admin"
 import dotenv from "dotenv"
-import { commonTerms, githubReputation } from "@p0tion/actions"
+import { commonTerms } from "@p0tion/actions"
 import { encode } from "html-entities"
-import { getGitHubVariables, getCurrentServerTimestampInMillis } from "../lib/utils"
+import { getCurrentServerTimestampInMillis } from "../lib/utils"
 import { logAndThrowError, makeError, printLog, SPECIFIC_ERRORS } from "../lib/errors"
 import { LogLevel } from "../types/enums"
 
@@ -44,66 +44,12 @@ export const registerAuthUser = functions
         const encodedDisplayName =
             user.displayName === "Null" || user.displayName === null ? user.uid : encode(displayName)
 
-        // store the avatar URL of a contributor
-        let avatarUrl: string = ""
-        // we only do reputation check if the user is not a coordinator
-        if (
-            !(
-                email?.endsWith(`@${process.env.CUSTOM_CLAIMS_COORDINATOR_EMAIL_ADDRESS_OR_DOMAIN}`) ||
-                email === process.env.CUSTOM_CLAIMS_COORDINATOR_EMAIL_ADDRESS_OR_DOMAIN
-            )
-        ) {
-            const auth = admin.auth()
-            // if provider == github.com let's use our functions to check the user's reputation
-            if (user.providerData.length > 0 && user.providerData[0].providerId === "github.com") {
-                const vars = getGitHubVariables()
-
-                // this return true or false
-                try {
-                    const { reputable, avatarUrl: avatarURL } = await githubReputation(
-                        user.providerData[0].uid,
-                        vars.minimumFollowing,
-                        vars.minimumFollowers,
-                        vars.minimumPublicRepos,
-                        vars.minimumAge
-                    )
-                    if (!reputable) {
-                        // Delete user
-                        await auth.deleteUser(user.uid)
-                        // Throw error
-                        logAndThrowError(
-                            makeError(
-                                "permission-denied",
-                                "The user is not allowed to sign up because their Github reputation is not high enough.",
-                                `The user ${
-                                    user.displayName === "Null" || user.displayName === null
-                                        ? user.uid
-                                        : user.displayName
-                                } is not allowed to sign up because their Github reputation is not high enough. Please contact the administrator if you think this is a mistake.`
-                            )
-                        )
-                    }
-                    // store locally
-                    avatarUrl = avatarURL
-                    printLog(
-                        `Github reputation check passed for user ${
-                            user.displayName === "Null" || user.displayName === null ? user.uid : user.displayName
-                        }`,
-                        LogLevel.DEBUG
-                    )
-                } catch (error: any) {
-                    // Delete user
-                    await auth.deleteUser(user.uid)
-                    logAndThrowError(
-                        makeError(
-                            "permission-denied",
-                            "There was an error while checking the user's Github reputation.",
-                            `${error}`
-                        )
-                    )
-                }
-            }
-        }
+        // Store the avatar URL of a contributor.
+        // Sign-up requires a GitHub account and nothing more: the anti-sybil reputation gate
+        // (minimum followers/following/public repos/account age) has been removed deliberately.
+        // The avatar now comes from the provider profile rather than a GitHub API lookup, so no
+        // GITHUB_ACCESS_TOKEN or api.github.com round-trip is involved in the sign-up path.
+        const avatarUrl: string = photoURL || user.providerData[0]?.photoURL || ""
         // Set document (nb. we refer to providerData[0] because we use Github OAuth provider only).
         // In future releases we might want to loop through the providerData array as we support
         // more providers.
