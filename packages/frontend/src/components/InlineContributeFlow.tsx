@@ -465,34 +465,58 @@ export default function InlineContributeFlow({ ceremonyId, ceremonyPrefix }: Pro
                     </div>
 
                     {(allDone || gistUrl) && gistUrl && (
-                        <div className="mt-3 rounded-xl border border-[#4ADE80]/20 bg-[#4ADE80]/5 p-4">
-                            <p className="text-[12px] font-semibold text-[#4ADE80]">
+                        <div className="mt-4 rounded-2xl border border-[#4ADE80]/30 bg-gradient-to-b from-[#4ADE80]/10 to-[#4ADE80]/[0.03] px-5 py-5 text-center">
+                            <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#4ADE80]/20">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M20 6L9 17l-5-5" />
+                                </svg>
+                            </div>
+                            <p className="text-[15px] font-bold text-[#4ADE80]">
                                 Contribution complete!
                             </p>
-                            <div className="mt-2 flex flex-wrap gap-3">
+                            <p className="mt-1 text-[12px] text-white/65">
+                                Share your attestation and help spread the word.
+                            </p>
+                            <div className="mt-5 flex flex-col items-center justify-center gap-2.5 sm:flex-row sm:gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => openAttestationTweet(ceremonyId, gistUrl)}
+                                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[13px] font-bold text-black shadow-[0_4px_20px_rgba(255,255,255,0.12)] transition-all hover:bg-white/90 hover:shadow-[0_6px_24px_rgba(255,255,255,0.18)] sm:w-auto"
+                                >
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                                        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                                    </svg>
+                                    Share on X
+                                </button>
                                 <a
                                     href={gistUrl}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="text-[11px] text-[#5B9BFF] underline"
+                                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#2563EB]/40 bg-[#2563EB]/15 px-5 py-2.5 text-[13px] font-bold text-[#5B9BFF] transition-all hover:border-[#2563EB]/60 hover:bg-[#2563EB]/25 sm:w-auto"
                                 >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" />
+                                        <polyline points="15 3 21 3 21 9" />
+                                        <line x1="10" y1="14" x2="21" y2="3" />
+                                    </svg>
                                     View attestation
                                 </a>
-                                <button
-                                    type="button"
-                                    onClick={() => openAttestationTweet(ceremonyId, gistUrl)}
-                                    className="text-[11px] font-semibold text-[#5B9BFF] underline"
-                                >
-                                    Share on X
-                                </button>
                             </div>
                         </div>
                     )}
 
                     {(allDone || gistUrl) && !gistUrl && (
-                        <div className="mt-3 rounded-xl border border-[#4ADE80]/20 bg-[#4ADE80]/5 p-4">
-                            <p className="text-[12px] font-semibold text-[#4ADE80]">
-                                Contribution complete! Thank you for contributing.
+                        <div className="mt-4 rounded-2xl border border-[#4ADE80]/30 bg-gradient-to-b from-[#4ADE80]/10 to-[#4ADE80]/[0.03] px-5 py-5 text-center">
+                            <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#4ADE80]/20">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M20 6L9 17l-5-5" />
+                                </svg>
+                            </div>
+                            <p className="text-[15px] font-bold text-[#4ADE80]">
+                                Contribution complete!
+                            </p>
+                            <p className="mt-1 text-[12px] text-white/65">
+                                Thank you for contributing.
                             </p>
                         </div>
                     )}

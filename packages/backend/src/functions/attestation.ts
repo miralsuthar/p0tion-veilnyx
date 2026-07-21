@@ -26,8 +26,7 @@ dotenv.config()
  *  - The attestation attests to the SERVER-AUTHORITATIVE files.lastZkeyBlake2bHash (the value the
  *    verification function computed and trusts), filtered to valid === true contributions — NOT the
  *    client-reported participant contribution hash.
- *  - The contributor identifier (@handle/display name) is derived from the Firebase Auth record
- *    server-side; it is cosmetic (a human-readable record), not the security-bearing value.
+ *  - The contributor name/handle is intentionally omitted from the published attestation text.
  */
 export const publishAttestation = functions
     .region("europe-west1")
@@ -53,15 +52,11 @@ export const publishAttestation = functions
         if (!ceremonyDoc.data()) logAndThrowError(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA)
         const { title: ceremonyName, prefix: ceremonyPrefix } = ceremonyDoc.data()!
 
-        // Cosmetic identity from the Firebase Auth record — NOT client-supplied.
-        const userRecord = await admin.auth().getUser(userId)
-        const contributorIdentifier = userRecord.displayName || userId
-
         // Build the attestation from the SERVER-AUTHORITATIVE hashes. Walk circuits in order; for each,
         // look up THIS participant's own valid contribution document (one per circuit) and read the
         // authoritative files.lastZkeyBlake2bHash from it. This maps each circuit to its own hash
-        // (no shared/duplicated match across circuits).
-        let attestation = getPublicAttestationPreambleForContributor(contributorIdentifier, ceremonyName, false)
+        // (no shared/duplicated match across circuits). Contributor name/handle is intentionally omitted.
+        let attestation = getPublicAttestationPreambleForContributor("", ceremonyName, false)
 
         const circuits = await getCeremonyCircuits(ceremonyId)
         const firestore = admin.firestore()

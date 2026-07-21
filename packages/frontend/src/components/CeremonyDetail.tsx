@@ -116,46 +116,6 @@ export default function CeremonyDetail({
 
                 </div>
 
-                {/* Contributor avatars */}
-                {contributorAvatars.length > 0 && (
-                    <div className="mt-5 flex items-center justify-center">
-                        <div className="flex -space-x-2">
-                            {contributorAvatars.map((p, i) => (
-                                <div
-                                    key={p.id}
-                                    className="relative h-9 w-9 overflow-hidden rounded-full border-2 border-black"
-                                    style={{ zIndex: contributorAvatars.length - i }}
-                                    title={p.userId}
-                                >
-                                    {avatars[p.id] ? (
-                                        <Image
-                                            src={avatars[p.id]}
-                                            alt={p.userId}
-                                            fill
-                                            className="object-cover"
-                                            sizes="36px"
-                                        />
-                                    ) : (
-                                        <div
-                                            className="flex h-full w-full items-center justify-center text-xs font-bold text-white"
-                                            style={{ backgroundColor: getAvatarColor(i) }}
-                                        >
-                                            {p.userId.slice(0, 2).toUpperCase()}
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                            {participants.length > 8 && (
-                                <div
-                                    className="relative flex h-9 w-9 items-center justify-center rounded-full border-2 border-black bg-dark-border text-[10px] font-medium text-white/70"
-                                    style={{ zIndex: 0 }}
-                                >
-                                    +{participants.length - 8}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                )}
 
                 {ceremony.state === "OPENED" && (
                     <div className="mt-6">

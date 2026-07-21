@@ -2,7 +2,7 @@
  * Build a Twitter/X intent URL for sharing a contribution attestation.
  */
 export const buildAttestationTweetUrl = (ceremonyPageUrl: string, attestationUrl: string): string => {
-    const text = `I have contributed to this ceremony ${ceremonyPageUrl} and here you can see my attestation ${attestationUrl}`
+    const text = `Contributed to the @veilnyx_hq trusted setup ceremony. It's only as strong as the people who show up, If you care about ZK, privacy, and open infrastructure, add your piece: ${ceremonyPageUrl}`
     return `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`
 }
 

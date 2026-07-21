@@ -219,18 +219,18 @@ export const getContributionsValidityForContributor = async (
 }
 
 /**
- * Return the public attestation preamble for given contributor.
- * @param contributorIdentifier <string> - the identifier of the contributor (handle, name, uid).
+ * Return the public attestation preamble for a contribution.
+ * @param _contributorIdentifier <string> - unused; kept for API compatibility (name is intentionally omitted).
  * @param ceremonyName <string> - the name of the ceremony.
  * @param isFinalizing <boolean> - true when the coordinator is finalizing the ceremony, otherwise false.
  * @returns <string> - the public attestation preamble.
  */
 export const getPublicAttestationPreambleForContributor = (
-    contributorIdentifier: string,
+    _contributorIdentifier: string,
     ceremonyName: string,
     isFinalizing: boolean
 ) =>
-    `Hey, I'm ${contributorIdentifier} and I have ${isFinalizing ? "finalized" : "contributed to"} the ${ceremonyName}${
+    `I have ${isFinalizing ? "finalized" : "contributed to"} the ${ceremonyName}${
         ceremonyName.toLowerCase().includes("trusted setup") || ceremonyName.toLowerCase().includes("ceremony")
             ? "."
             : " MPC Phase2 Trusted Setup ceremony."
