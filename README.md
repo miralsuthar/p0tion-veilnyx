@@ -1,5 +1,5 @@
 <p align="center">
-    <h1 align="center">p0tion — VeilNyx Trusted Setup Ceremony</h1>
+    <h1 align="center">VeilNyx Trusted Setup Ceremony</h1>
 </p>
 
 <p align="center">
