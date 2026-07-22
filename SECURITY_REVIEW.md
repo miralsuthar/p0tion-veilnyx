@@ -1,4 +1,4 @@
-# Security Review — Browser-Based Phase 2 Contributor (VeilNyx)
+# Security Review — Browser-Based Phase 2 Contributor (Veilnyx)
 
 **Branch:** `feat/browser-ceremony` · **Status:** verified end-to-end on a real ceremony — **GO for the
 buildable circuits** (see §12; `transact84` remains an open scope blocker).

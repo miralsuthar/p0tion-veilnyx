@@ -1,6 +1,6 @@
 # Security Policy
 
-**Organization:** VeilNyx
+**Organization:** Veilnyx
 
 ## Reporting a Vulnerability
 

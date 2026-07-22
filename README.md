@@ -31,7 +31,7 @@ Anyone can contribute fresh randomness from their browser or the CLI. The system
 
 ## What this is
 
-VeilNyx uses Groth16 zk-SNARKs. Groth16 needs a **circuit-specific proving key** (a `.zkey`), and generating that key involves secret randomness (often called *toxic waste*). If a single party generated the key alone and kept that randomness, they could forge proofs.
+Veilnyx uses Groth16 zk-SNARKs. Groth16 needs a **circuit-specific proving key** (a `.zkey`), and generating that key involves secret randomness (often called *toxic waste*). If a single party generated the key alone and kept that randomness, they could forge proofs.
 
 A **Phase 2 trusted setup ceremony** removes that risk by having many independent people each fold their own secret randomness into the key, one after another, and then destroy it. The final key is safe unless **every single** contributor colluded or was compromised. One honest contributor is enough.
 
@@ -63,7 +63,7 @@ This toolkit runs that ceremony with both a **browser-based UI** and a **CLI**:
 
 ## The circuits
 
-The ceremony covers VeilNyx's Groth16 circuits. Contributors contribute to each circuit in the ceremony sequentially. Larger circuits have more constraints and take longer.
+The ceremony covers Veilnyx's Groth16 circuits. Contributors contribute to each circuit in the ceremony sequentially. Larger circuits have more constraints and take longer.
 
 The exact circuit list and constraint counts are configured per ceremony by the coordinator. Circuit sizes range from small (a few thousand constraints) to large (hundreds of thousands), with contribution times scaling accordingly.
 

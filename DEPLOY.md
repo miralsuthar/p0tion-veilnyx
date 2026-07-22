@@ -1,4 +1,4 @@
-# Deploy Guide — Browser-Based Phase 2 Contributor (VeilNyx)
+# Deploy Guide — Browser-Based Phase 2 Contributor (Veilnyx)
 
 How to deploy the in-browser contributor flow on the `feat/browser-ceremony` branch: GitHub popup
 login → queue → download / compute / upload in a Web Worker → server-verified → server-published

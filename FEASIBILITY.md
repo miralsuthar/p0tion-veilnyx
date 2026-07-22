@@ -1,6 +1,6 @@
 # Browser-Only Contributor Flow — Feasibility Report
 
-**Repo:** `p0tion-veilnyx` (a fork of PSE's p0tion) for the VeilNyx Phase 2 trusted setup ceremony
+**Repo:** `p0tion-veilnyx` (a fork of PSE's p0tion) for the Veilnyx Phase 2 trusted setup ceremony
 **Question:** Can a participant log in with GitHub and contribute *entirely in the browser*, with no CLI install?
 **Method:** Read-only static investigation (no builds, no installs, no state changes).
 **Date:** 2026-06-30
@@ -137,7 +137,7 @@ Either way the server **re-downloads the actual uploaded artifacts and re-derive
 
 ## Circuit size verdict — **decisive, and currently indeterminate**
 
-A full-repo search found **only upstream p0tion test/benchmark fixtures** — no VeilNyx production circuit:
+A full-repo search found **only upstream p0tion test/benchmark fixtures** — no Veilnyx production circuit:
 
 | Artifact | Size | Constraints | Type |
 |---|---|---|---|
@@ -147,7 +147,7 @@ A full-repo search found **only upstream p0tion test/benchmark fixtures** — no
 | `packages/actions/test/data/artifacts/*.zkey`, `circuit.r1cs`, `powersOfTau28_hez_final_02.ptau` | KB-range | 1 / 2^2 ptau | Unit-test fixtures |
 | `packages/actions/test/data/artifacts/ceremonySetup.json` | — | — | Example **"Test dev 2 ceremony"** config (upstream test data) |
 
-There is **no production `.zkey`/`.ptau`, no production `.r1cs`, and no documentation, env file, or setup config naming the real VeilNyx circuit's constraint count or expected zKey size.** The only VeilNyx-specific change in the entire repo is the npm scope rename (`@veilnyx-sdk/phase2cli`); all circuits, configs, and docs are generic upstream p0tion. The code is size-agnostic (derives `pot` from whatever r1cs is supplied). The bundled 82,682-constraint benchmark has **no connection to the real VeilNyx circuit** and must not be used for browser-memory sizing.
+There is **no production `.zkey`/`.ptau`, no production `.r1cs`, and no documentation, env file, or setup config naming the real Veilnyx circuit's constraint count or expected zKey size.** The only Veilnyx-specific change in the entire repo is the npm scope rename (`@veilnyx-sdk/phase2cli`); all circuits, configs, and docs are generic upstream p0tion. The code is size-agnostic (derives `pot` from whatever r1cs is supplied). The bundled 82,682-constraint benchmark has **no connection to the real Veilnyx circuit** and must not be used for browser-memory sizing.
 
 **Therefore the decisive number — the production circuit's constraint count / zKey size — is external to this repo and must be supplied from the actual circom build.** Mapping it against the WASM ceiling from the snarkjs section:
 
@@ -157,7 +157,7 @@ There is **no production `.zkey`/`.ptau`, no production `.r1cs`, and no document
 | ~1–3M constraints (zkey ~0.5–1.5 GB) | Fragile; fails on low-RAM/mobile; needs tuning | **Hybrid** (browser for small circuits, CLI fallback for large / weak devices) |
 | ≳ ~3–4M constraints (zkey ≳ ~2 GB) | Exceeds WASM address space | **Not viable in browser** — CLI/native required |
 
-Until VeilNyx's real circuit dimensions are provided, the honest verdict is **conditional**.
+Until Veilnyx's real circuit dimensions are provided, the honest verdict is **conditional**.
 
 ---
 
@@ -183,7 +183,7 @@ The contributor flow can move to the browser: verification is already server-sid
 
 **Blockers, ranked:**
 
-1. **Circuit size is unknown (decisive).** Obtain the real VeilNyx r1cs/zKey size and test an actual in-browser `zKey.contribute` on it across target devices. If ≳2 GB zkey → browser-only is off the table for that circuit; hybrid with CLI fallback is mandatory.
+1. **Circuit size is unknown (decisive).** Obtain the real Veilnyx r1cs/zKey size and test an actual in-browser `zKey.contribute` on it across target devices. If ≳2 GB zkey → browser-only is off the table for that circuit; hybrid with CLI fallback is mandatory.
 2. **Insecure entropy (mandatory fix, blocks launch).** Replace `Math.random()` with `crypto.getRandomValues` / `randomBytes`; make CSPRNG the only auto path in the UI. Fix regardless of the browser decision.
 3. **Make `@p0tion/actions` storage browser-safe.** Reimplement download (`fs.createWriteStream` → `Blob`) and upload (`fs.createReadStream`/Buffer/`https.Agent` → `Blob.slice` + native `fetch`) against the existing presigned URLs. Provide a browser entry that excludes `firebase-admin`/AWS SDK/winston-File.
 4. **Feed snarkjs in-memory buffers.** Swap file-path arguments for `fastfile` mem objects; replace the winston `File` transcript logger with an in-memory sink, then scrape the hash from it.
