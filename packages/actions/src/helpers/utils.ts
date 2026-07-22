@@ -124,11 +124,13 @@ export const extractPoTFromFilename = (potCompleteFilename: string): number =>
 
 /**
  * Automate the generation of an entropy for a contribution.
- * @dev Took inspiration from here https://github.com/glamperd/setup-mpc-ui/blob/master/client/src/state/Compute.tsx#L112.
- * @todo we need to improve the entropy generation (too naive).
- * @returns <string> - the auto-generated entropy.
+ * @dev Uses the platform CSPRNG via the Web Crypto API (globalThis.crypto), available
+ * natively in browsers and in Node >= 20 (this package's engines floor). Produces 256
+ * cryptographically-random bytes. The toxic-waste value is held in memory only and is
+ * never logged or persisted.
+ * @returns <string> - the auto-generated entropy (256 comma-separated byte values).
  */
-export const autoGenerateEntropy = () => new Uint8Array(256).map(() => Math.random() * 256).toString()
+export const autoGenerateEntropy = () => globalThis.crypto.getRandomValues(new Uint8Array(256)).toString()
 
 /**
  * Check and return the circuit document based on its sequence position among a set of circuits (if any).
@@ -217,18 +219,18 @@ export const getContributionsValidityForContributor = async (
 }
 
 /**
- * Return the public attestation preamble for given contributor.
- * @param contributorIdentifier <string> - the identifier of the contributor (handle, name, uid).
+ * Return the public attestation preamble for a contribution.
+ * @param _contributorIdentifier <string> - unused; kept for API compatibility (name is intentionally omitted).
  * @param ceremonyName <string> - the name of the ceremony.
  * @param isFinalizing <boolean> - true when the coordinator is finalizing the ceremony, otherwise false.
  * @returns <string> - the public attestation preamble.
  */
 export const getPublicAttestationPreambleForContributor = (
-    contributorIdentifier: string,
+    _contributorIdentifier: string,
     ceremonyName: string,
     isFinalizing: boolean
 ) =>
-    `Hey, I'm ${contributorIdentifier} and I have ${isFinalizing ? "finalized" : "contributed to"} the ${ceremonyName}${
+    `I have ${isFinalizing ? "finalized" : "contributed to"} the ${ceremonyName}${
         ceremonyName.toLowerCase().includes("trusted setup") || ceremonyName.toLowerCase().includes("ceremony")
             ? "."
             : " MPC Phase2 Trusted Setup ceremony."

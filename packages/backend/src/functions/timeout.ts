@@ -1,6 +1,7 @@
 import * as functions from "firebase-functions"
 import admin from "firebase-admin"
 import dotenv from "dotenv"
+import { FieldValue } from "firebase-admin/firestore"
 import {
     CeremonyTimeoutType,
     getParticipantsCollectionPath,
@@ -20,6 +21,19 @@ import { COMMON_ERRORS, logAndThrowError, printLog, SPECIFIC_ERRORS } from "../l
 import { LogLevel } from "../types/enums"
 
 dotenv.config()
+
+// Liveness (heartbeat) timeout window: if the current contributor's tab stops heartbeating for longer
+// than this while in a client-driven step, the slot is reclaimed fast — independent of, and much shorter
+// than, the contribution-time window. Sized to tolerate a few missed ~15s client heartbeats plus the
+// 1-minute cron granularity.
+const LIVENESS_THRESHOLD_MS = 90000
+// Penalty applied to a liveness (tab-gone) or voluntary-leave timeout. Zero, because the contributor didn't
+// misbehave — they left or crashed; a returning contributor (e.g. accidental close) should rejoin at once.
+const LIVENESS_TIMEOUT_PENALTY_MS = 0
+// Grace window after a voluntary leave signal (navigator.sendBeacon on tab close) before the slot is
+// reclaimed. Long enough that a refresh / accidental close that re-opens and heartbeats (which clears the
+// leave signal) keeps its slot; short enough that a genuine close hands the slot over quickly.
+const BEACON_LEAVE_GRACE_MS = 20000
 
 /**
  * Check and remove the current contributor if it doesn't complete the contribution on the specified amount of time.
@@ -114,6 +128,15 @@ export const checkAndRemoveBlockingContributor = functions
                                 const { contributionStartedAt, verificationStartedAt, contributionStep } =
                                     participant.data()!
 
+                                // Liveness (lastSeenAt) and voluntary-leave (leaveRequestedAt) live in a
+                                // separate subcollection doc (participants/{uid}/liveness/current) so the
+                                // heartbeat never wakes the contributor's participant onSnapshot listener.
+                                // Read them from there.
+                                const livenessData =
+                                    (await participant.ref.collection("liveness").doc("current").get()).data() || {}
+                                const lastSeenAt = livenessData.lastSeenAt
+                                const leaveRequestedAt = livenessData.leaveRequestedAt
+
                                 // Case (C).
 
                                 // Compute dynamic timeout threshold.
@@ -128,7 +151,7 @@ export const checkAndRemoveBlockingContributor = functions
                                         ? Number(contributionStartedAt) +
                                           Number(avgFullContribution) +
                                           Number(timeoutDynamicThreshold)
-                                        : (Number(contributionStartedAt) + Number(fixedTimeWindow)) * 60000 // * 60000 = convert minutes to millis.
+                                        : Number(contributionStartedAt) + Number(fixedTimeWindow) * 60000 // 60000 = convert minutes to millis.
 
                                 // Case (D).
                                 const timeoutExpirationDateInMsForVerificationCloudFunction =
@@ -137,8 +160,35 @@ export const checkAndRemoveBlockingContributor = functions
                                         ? Number(verificationStartedAt) + 3540000 // 3540000 = 59 minutes in ms.
                                         : 0
 
+                                // Liveness (heartbeat) expiration: the tab stopped heartbeating for longer
+                                // than the short window. Guarded so it only applies once a heartbeat for THIS
+                                // turn exists (lastSeenAt >= contributionStartedAt) — this skips the brief
+                                // start-of-turn window before the first heartbeat and any stale lastSeenAt
+                                // from a prior turn, and makes clients that never heartbeat (CLI) fall back
+                                // to the contribution-time window above.
+                                const heartbeatIsForCurrentTurn =
+                                    typeof lastSeenAt === "number" &&
+                                    Number(lastSeenAt) > 0 &&
+                                    Number(lastSeenAt) >= Number(contributionStartedAt)
+                                const livenessExpired =
+                                    heartbeatIsForCurrentTurn &&
+                                    Number(lastSeenAt) + LIVENESS_THRESHOLD_MS < currentServerTimestamp
+
+                                // Voluntary leave (sendBeacon on tab close): reclaim after the grace window,
+                                // unless a heartbeat cancelled it (heartbeatCurrentContributor clears
+                                // leaveRequestedAt). Same current-turn guard so a stale leave from a prior
+                                // turn can't fire.
+                                const leaveIsForCurrentTurn =
+                                    typeof leaveRequestedAt === "number" &&
+                                    Number(leaveRequestedAt) > 0 &&
+                                    Number(leaveRequestedAt) >= Number(contributionStartedAt)
+                                const leaveGraceExpired =
+                                    leaveIsForCurrentTurn &&
+                                    Number(leaveRequestedAt) + BEACON_LEAVE_GRACE_MS < currentServerTimestamp
+
                                 // Assign the timeout type.
                                 let timeoutType: string = ""
+                                let isLivenessTimeout = false
 
                                 if (
                                     timeoutExpirationDateInMsForBlockingContributor < currentServerTimestamp &&
@@ -148,6 +198,22 @@ export const checkAndRemoveBlockingContributor = functions
                                         contributionStep === ParticipantContributionStep.COMPLETED)
                                 )
                                     timeoutType = TimeoutType.BLOCKING_CONTRIBUTION
+
+                                // If the contribution-time window has NOT yet fired but the contributor is
+                                // gone — tab stopped heartbeating (liveness) or explicitly left (beacon,
+                                // past grace) — reclaim the slot anyway with the short (zero) penalty. Only
+                                // for the client-driven steps; VERIFYING is server-side (see the cloud
+                                // function window below).
+                                if (
+                                    !timeoutType &&
+                                    (livenessExpired || leaveGraceExpired) &&
+                                    (contributionStep === ParticipantContributionStep.DOWNLOADING ||
+                                        contributionStep === ParticipantContributionStep.COMPUTING ||
+                                        contributionStep === ParticipantContributionStep.UPLOADING)
+                                ) {
+                                    timeoutType = TimeoutType.BLOCKING_CONTRIBUTION
+                                    isLivenessTimeout = true
+                                }
 
                                 if (
                                     timeoutExpirationDateInMsForVerificationCloudFunction > 0 &&
@@ -215,8 +281,13 @@ export const checkAndRemoveBlockingContributor = functions
                                         lastUpdated: getCurrentServerTimestampInMillis()
                                     })
 
-                                    // Compute the timeout duration (penalty) in milliseconds.
-                                    const timeoutPenaltyInMs = Number(penalty) * 60000 // 60000 = amount of ms x minute.
+                                    // Compute the timeout duration (penalty) in milliseconds. A liveness
+                                    // (tab-gone) timeout uses the short penalty so a returning contributor
+                                    // can rejoin immediately; a real blocking/slow timeout uses the
+                                    // ceremony penalty.
+                                    const timeoutPenaltyInMs = isLivenessTimeout
+                                        ? LIVENESS_TIMEOUT_PENALTY_MS
+                                        : Number(penalty) * 60000 // 60000 = amount of ms x minute.
 
                                     // Prepare an empty doc for timeout (w/ auto-gen uid).
                                     const timeout = await firestore
@@ -279,13 +350,26 @@ export const resumeContributionAfterTimeoutExpiration = functions
         const { contributionProgress, status } = participantData!
 
         // Check pre-condition for resumable contribution after timeout expiration.
-        if (status === ParticipantStatus.EXHUMED)
+        if (status === ParticipantStatus.EXHUMED) {
+            const { contributions } = participantData!
+            const updatedContributions = [...contributions]
+            const staleContributionIndex = updatedContributions.findIndex(
+                (contribution: { hash?: string; computationTime?: number; doc?: string }) =>
+                    !!contribution.hash && !!contribution.computationTime && !contribution.doc
+            )
+
+            if (staleContributionIndex >= 0) updatedContributions.splice(staleContributionIndex, 1)
+
             await participantDoc.ref.update({
                 status: ParticipantStatus.READY,
-                lastUpdated: getCurrentServerTimestampInMillis(),
-                tempContributionData: {}
+                contributionStep: ParticipantContributionStep.DOWNLOADING,
+                contributions: updatedContributions,
+                contributionStartedAt: 0,
+                verificationStartedAt: FieldValue.delete(),
+                tempContributionData: FieldValue.delete(),
+                lastUpdated: getCurrentServerTimestampInMillis()
             })
-        else logAndThrowError(SPECIFIC_ERRORS.SE_CONTRIBUTE_CANNOT_PROGRESS_TO_NEXT_CIRCUIT)
+        } else logAndThrowError(SPECIFIC_ERRORS.SE_CONTRIBUTE_CANNOT_PROGRESS_TO_NEXT_CIRCUIT)
 
         printLog(
             `Contributor ${userId} can retry the contribution for the circuit in position ${

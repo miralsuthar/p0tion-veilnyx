@@ -105,69 +105,63 @@ export default function GuidePage() {
             {/* How to Participate */}
             <Section title="How to Participate">
                 <div className="space-y-6">
-                    <Step number={1} title="Install the CLI">
-                        <p>Install the p0tion Phase 2 CLI tool globally:</p>
-                        <CodeBlock>npm install -g @veilnyx-sdk/phase2cli</CodeBlock>
-                    </Step>
-
-                    <Step number={2} title="Authenticate">
+                    <Step number={1} title="Connect your GitHub account">
                         <p>
-                            Run the authentication command to link your GitHub account via OAuth 2.0 device
-                            flow:
+                            Open the ceremony page and click <strong>Sign in with GitHub</strong>. A popup asks
+                            you to authorize sign-in — identity only. No install, no terminal, and the browser
+                            never receives any write-scoped token.
                         </p>
-                        <CodeBlock>phase2cli auth</CodeBlock>
-                        <p className="mt-2 text-sm text-dark-text-secondary">
-                            This will open your browser to authorize the CLI. Only read/write permission for
-                            gists is required (to publish your contribution transcript).
-                        </p>
-                        <p className="mt-2 text-sm text-dark-text-secondary">
-                            For Bandada or SIWE authentication, refer to the CLI help:
-                        </p>
-                        <CodeBlock>phase2cli auth --help</CodeBlock>
                     </Step>
 
-                    <Step number={3} title="Choose a ceremony and contribute">
-                        <p>Start the contribution process:</p>
-                        <CodeBlock>phase2cli contribute</CodeBlock>
-                    </Step>
-
-                    <Step number={4} title="Wait in the queue">
+                    <Step number={2} title="Join the queue">
                         <p>
-                            Each circuit processes one contributor at a time. The CLI shows your position
-                            in the waiting queue and an estimated wait time. When it&apos;s your turn, the
-                            contribution begins automatically.
+                            Each circuit processes one contributor at a time. The page shows your position in
+                            the waiting queue. When it&apos;s your turn, your browser begins automatically.
                         </p>
                     </Step>
 
-                    <Step number={5} title="Contribution is computed">
-                        <p>
-                            The CLI will automatically handle three steps for each circuit:
-                        </p>
+                    <Step number={3} title="Your browser contributes">
+                        <p>Everything runs in your browser — for each circuit it automatically:</p>
                         <ol className="mt-2 list-inside list-decimal space-y-1 text-dark-text-secondary">
                             <li>
-                                <strong className="text-dark-text">Download</strong> — fetch the latest zKey from the previous contributor
+                                <strong className="text-dark-text">Downloads</strong> — fetches the latest zKey from the previous contributor
                             </li>
                             <li>
-                                <strong className="text-dark-text">Compute</strong> — mix your entropy into the zKey (this is the CPU-intensive part)
+                                <strong className="text-dark-text">Computes</strong> — generates fresh randomness and mixes it into the zKey inside a Web Worker (the CPU-intensive part). Your randomness never leaves your machine.
                             </li>
                             <li>
-                                <strong className="text-dark-text">Upload</strong> — upload your new contribution to storage
+                                <strong className="text-dark-text">Uploads</strong> — uploads your new contribution to storage
                             </li>
                         </ol>
                         <p className="mt-2 text-sm text-dark-text-secondary">
-                            After upload, the coordinator&apos;s cloud function automatically verifies your
-                            contribution.
+                            Keep the tab open until your turn finishes. After upload, the coordinator&apos;s
+                            cloud function automatically verifies your contribution.
                         </p>
                     </Step>
 
-                    <Step number={6} title="Get your attestation">
+                    <Step number={4} title="Get your attestation">
                         <p>
-                            Once all circuit contributions are verified, the CLI generates a public attestation
-                            and publishes it as a GitHub Gist. You can also share a pre-generated tweet to
-                            announce your participation.
+                            Once all your contributions are verified, a public attestation is published
+                            automatically as a GitHub Gist, recording the verified contribution hashes.
                         </p>
                     </Step>
                 </div>
+
+                <SubSection title="Advanced: contributing via the CLI">
+                    <p>
+                        The browser flow above is the recommended path for everyone. If you are on a
+                        low-memory device, or contributing to a very large circuit that exceeds your
+                        browser&apos;s available memory, you can instead use the command-line tool, which
+                        streams the computation through your machine&apos;s filesystem:
+                    </p>
+                    <CodeBlock>npm install -g @veilnyx-sdk/phase2cli</CodeBlock>
+                    <CodeBlock>phase2cli auth</CodeBlock>
+                    <CodeBlock>phase2cli contribute</CodeBlock>
+                    <p className="mt-2 text-sm text-dark-text-secondary">
+                        The CLI is a fully supported fallback; the resulting contribution is identical and is
+                        verified the same way.
+                    </p>
+                </SubSection>
             </Section>
 
             {/* Timeouts & Resuming */}

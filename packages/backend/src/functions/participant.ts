@@ -6,6 +6,7 @@ import {
     CeremonyState,
     ParticipantStatus,
     ParticipantContributionStep,
+    Contribution,
     getParticipantsCollectionPath,
     commonTerms
 } from "@p0tion/actions"
@@ -166,6 +167,71 @@ export const checkParticipantForCeremony = functions
 
         // Action (1.D).
         return true
+    })
+
+/**
+ * Restart the in-progress circuit contribution from DOWNLOADING after the ceremony chain has moved ahead.
+ * @dev Clears stale in-memory resume data and any unverified contribution hash so the participant can
+ * download the latest zkey and try again without blocking the queue or requiring a new ceremony.
+ */
+export const restartCurrentCircuitContribution = functions
+    .region("europe-west1")
+    .runWith({
+        memory: "1GB"
+    })
+    .https.onCall(async (data: { ceremonyId: string }, context: functions.https.CallableContext): Promise<void> => {
+        if (!context.auth || (!context.auth.token.participant && !context.auth.token.coordinator))
+            logAndThrowError(SPECIFIC_ERRORS.SE_AUTH_NO_CURRENT_AUTH_USER)
+
+        if (!data.ceremonyId) logAndThrowError(COMMON_ERRORS.CM_MISSING_OR_WRONG_INPUT_DATA)
+
+        const { ceremonyId } = data
+        const userId = context.auth?.uid
+
+        const ceremonyDoc = await getDocumentById(commonTerms.collections.ceremonies.name, ceremonyId)
+        const participantDoc = await getDocumentById(getParticipantsCollectionPath(ceremonyId), userId!)
+
+        if (!ceremonyDoc.data() || !participantDoc.data()) logAndThrowError(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA)
+
+        const { state } = ceremonyDoc.data()!
+        const { status, contributionStep, contributions } = participantDoc.data()!
+
+        if (state !== CeremonyState.OPENED) logAndThrowError(SPECIFIC_ERRORS.SE_PARTICIPANT_CEREMONY_NOT_OPENED)
+
+        if (status !== ParticipantStatus.CONTRIBUTING)
+            logAndThrowError(SPECIFIC_ERRORS.SE_CONTRIBUTE_CANNOT_RESTART_STALE_CONTRIBUTION)
+
+        const restartableSteps = [
+            ParticipantContributionStep.DOWNLOADING,
+            ParticipantContributionStep.COMPUTING,
+            ParticipantContributionStep.UPLOADING,
+            ParticipantContributionStep.VERIFYING
+        ]
+
+        if (!contributionStep || !restartableSteps.includes(contributionStep))
+            logAndThrowError(SPECIFIC_ERRORS.SE_CONTRIBUTE_CANNOT_RESTART_STALE_CONTRIBUTION)
+
+        const updatedContributions = [...contributions]
+        const staleContributionIndex = updatedContributions.findIndex(
+            (contribution: Contribution) =>
+                !!contribution.hash && !!contribution.computationTime && !contribution.doc
+        )
+
+        if (staleContributionIndex >= 0) updatedContributions.splice(staleContributionIndex, 1)
+
+        await participantDoc.ref.update({
+            contributions: updatedContributions,
+            contributionStep: ParticipantContributionStep.DOWNLOADING,
+            contributionStartedAt: getCurrentServerTimestampInMillis(),
+            verificationStartedAt: FieldValue.delete(),
+            tempContributionData: FieldValue.delete(),
+            lastUpdated: getCurrentServerTimestampInMillis()
+        })
+
+        printLog(
+            `Participant ${userId} restarted circuit contribution from DOWNLOADING (ceremony ${ceremonyId})`,
+            LogLevel.DEBUG
+        )
     })
 
 /**
@@ -462,6 +528,122 @@ export const temporaryStoreCurrentContributionUploadedChunkData = functions
             )
         }
     )
+
+/**
+ * Record a liveness heartbeat for the current contributor.
+ * @dev Called by the browser main thread on a short interval while contributing. It keeps beating even
+ * during the long COMPUTING step because the heavy proving runs in a Web Worker, so the main thread stays
+ * responsive. The timeout checker (checkAndRemoveBlockingContributor) uses `lastSeenAt` to reclaim a slot
+ * quickly when the tab is gone (closed/crashed/backgrounded) — a short liveness window that is INDEPENDENT
+ * of the much longer contribution-time window, so a legitimately-slow contributor is never punished as
+ * long as their tab keeps heartbeating. The server timestamp is used (not the client clock).
+ */
+export const heartbeatCurrentContributor = functions
+    .region("europe-west1")
+    .runWith({
+        memory: "256MB"
+    })
+    .https.onCall(async (data: { ceremonyId: string }, context: functions.https.CallableContext): Promise<void> => {
+        if (!context.auth || (!context.auth.token.participant && !context.auth.token.coordinator))
+            logAndThrowError(SPECIFIC_ERRORS.SE_AUTH_NO_CURRENT_AUTH_USER)
+
+        if (!data.ceremonyId) logAndThrowError(COMMON_ERRORS.CM_MISSING_OR_WRONG_INPUT_DATA)
+
+        const { ceremonyId } = data
+        const userId = context.auth?.uid
+
+        const participantDoc = await getDocumentById(getParticipantsCollectionPath(ceremonyId), userId!)
+        if (!participantDoc.data()) logAndThrowError(COMMON_ERRORS.CM_INEXISTENT_DOCUMENT_DATA)
+
+        const { status } = participantDoc.data()!
+
+        // Only meaningful while actively contributing; otherwise ignore (no error — keeps the client simple
+        // and avoids a stale lastSeenAt from a prior turn blocking a future liveness check).
+        if (status !== ParticipantStatus.CONTRIBUTING) return
+
+        const now = getCurrentServerTimestampInMillis()
+        // Write liveness to a SEPARATE subcollection doc (participants/{uid}/liveness/current), NEVER the
+        // participant doc: a write to the participant doc wakes the contributor's onSnapshot listener and
+        // re-drives the contribution state machine (that caused double-compute + verify-retry storms). Also
+        // clears any pending leave signal — an active heartbeat proves the tab is present, so a beacon fired
+        // on a refresh / accidental close that re-opened within the grace window is cancelled here.
+        await participantDoc.ref
+            .collection("liveness")
+            .doc("current")
+            .set({ lastSeenAt: now, leaveRequestedAt: FieldValue.delete() }, { merge: true })
+    })
+
+/**
+ * Signal that the current contributor is leaving (tab close), so the backend can reclaim the slot after a
+ * short grace window instead of waiting the full contribution-time (or liveness) window.
+ * @dev This is an HTTP function (not a callable) because it is invoked via navigator.sendBeacon on
+ * `pagehide`, which cannot set an Authorization header — so the Firebase ID token travels in the POST body
+ * and is verified here. It only records `leaveRequestedAt`; the actual promotion (after the grace window,
+ * unless a heartbeat cancels it) happens in checkAndRemoveBlockingContributor. A contributor can only mark
+ * their own participant doc (uid derived from the verified token), so there is no cross-contributor abuse.
+ */
+export const releaseContributorOnLeave = functions
+    .region("europe-west1")
+    .runWith({
+        memory: "256MB"
+    })
+    .https.onRequest(async (req, res): Promise<void> => {
+        // sendBeacon posts a text/plain body (a CORS "simple request" — no preflight). Allow any origin:
+        // the body is authenticated by a Firebase ID token and the response is never read client-side.
+        res.set("Access-Control-Allow-Origin", "*")
+        res.set("Access-Control-Allow-Methods", "POST, OPTIONS")
+        res.set("Access-Control-Allow-Headers", "Content-Type")
+
+        if (req.method === "OPTIONS") {
+            res.status(204).send("")
+            return
+        }
+        if (req.method !== "POST") {
+            res.status(405).send("Method Not Allowed")
+            return
+        }
+
+        try {
+            // sendBeacon delivers the body as raw text; Firebase may also pre-parse it to an object.
+            const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {}
+            const { ceremonyId, idToken } = body
+
+            if (!ceremonyId || !idToken) {
+                res.status(400).send("Missing ceremonyId or idToken")
+                return
+            }
+
+            // Verify the caller — the ID token is in the body because sendBeacon can't send headers.
+            const decoded = await admin.auth().verifyIdToken(idToken)
+            const userId = decoded.uid
+
+            const participantDoc = await getDocumentById(getParticipantsCollectionPath(ceremonyId), userId)
+            const participantData = participantDoc.data()
+
+            // Only meaningful while actively contributing; otherwise a no-op (still 204 so the beacon counts
+            // as delivered and the browser doesn't retry).
+            if (participantData && participantData.status === ParticipantStatus.CONTRIBUTING) {
+                const now = getCurrentServerTimestampInMillis()
+                // Same separate liveness doc as the heartbeat — never the participant doc (see heartbeat) —
+                // so signalling a leave doesn't itself wake the contributor's state machine.
+                await participantDoc.ref
+                    .collection("liveness")
+                    .doc("current")
+                    .set({ leaveRequestedAt: now }, { merge: true })
+                printLog(`Participant ${userId} signalled leave for ceremony ${ceremonyId}`, LogLevel.DEBUG)
+            }
+
+            res.status(204).send("")
+        } catch (err) {
+            // Best-effort endpoint — never surface an error to the (ignored) beacon response; the liveness
+            // heartbeat window remains the backstop if this fails.
+            printLog(
+                `releaseContributorOnLeave error: ${err instanceof Error ? err.message : String(err)}`,
+                LogLevel.WARN
+            )
+            res.status(204).send("")
+        }
+    })
 
 /**
  * Prepare the coordinator for the finalization of the ceremony.

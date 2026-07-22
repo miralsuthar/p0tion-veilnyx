@@ -71,6 +71,34 @@ export const resumeContributionAfterTimeoutExpiration = async (
 }
 
 /**
+ * Restart the current circuit contribution from DOWNLOADING after the ceremony chain has moved ahead.
+ * @param functions <Functions> - the Firebase cloud functions object instance.
+ * @param ceremonyId <string> - the unique identifier of the ceremony.
+ */
+export const restartCurrentCircuitContribution = async (functions: Functions, ceremonyId: string): Promise<void> => {
+    const cf = httpsCallable(functions, commonTerms.cloudFunctionsNames.restartCurrentCircuitContribution)
+
+    await cf({
+        ceremonyId
+    })
+}
+
+/**
+ * Record a liveness heartbeat for the current contributor so the backend can reclaim the slot quickly if
+ * the tab goes away, without waiting the full contribution-time window. Best-effort: callers should ignore
+ * failures and let the next tick retry.
+ * @param {Functions} functions - the Firebase cloud functions object.
+ * @param {string} ceremonyId - the unique identifier of the ceremony.
+ */
+export const heartbeatCurrentContributor = async (functions: Functions, ceremonyId: string): Promise<void> => {
+    const cf = httpsCallable(functions, commonTerms.cloudFunctionsNames.heartbeatCurrentContributor)
+
+    await cf({
+        ceremonyId
+    })
+}
+
+/**
  * Make a request to create a new AWS S3 bucket for a ceremony.
  * @param functions <Functions> - the Firebase cloud functions object instance.
  * @param bucketName <string> - the name of the ceremony bucket.

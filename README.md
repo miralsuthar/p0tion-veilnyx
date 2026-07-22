@@ -1,244 +1,221 @@
 <p align="center">
-    <h1 align="center">
-      <!-- <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="ref-dark.svg">
-        <source media="(prefers-color-scheme: light)" srcset="ref-light.svg">
-        <img width="40" alt="p0tion icon" src="ref">
-      </picture> -->
-     🧪 p0tion 🧪
-    </h1>
+    <h1 align="center">Veilnyx Trusted Setup Ceremony</h1>
 </p>
 
 <p align="center">
-    <a alt="Project p0tion" href="https://github.com/privacy-scaling-explorations/p0tion" target="_blank">
-        <img src="https://img.shields.io/badge/project-p0tion-blue.svg?style=flat-square">
-    </a>
     <a href="/LICENSE">
-        <img alt="GitHub License" src="https://img.shields.io/github/license/privacy-scaling-explorations/p0tion?style=flat-square">
-    </a>
-    <a href="https://github.com/privacy-scaling-explorations/p0tion/actions/workflows/test-ci-prod.yaml">
-        <img alt="GitHub Workflow Test CI Prod" src="https://img.shields.io/github/actions/workflow/status/privacy-scaling-explorations/p0tion/test-ci-prod.yaml?branch=main&label=test&style=flat-square&logo=github">
-    </a>
-    <a href='https://coveralls.io/github/privacy-scaling-explorations/p0tion?branch=main'>
-    <img src='https://coveralls.io/repos/github/privacy-scaling-explorations/p0tion/badge.svg?branch=main' alt='Coverage Status' />
-    </a>
-    <!-- <a href="https://deepscan.io/dashboard#view=project&tid=X&pid=X&bid=X">
-        <img src="https://deepscan.io/api/teams/X/projects/X/branches/X/badge/grade.svg" alt="DeepScan grade">
-    </a> -->
-    <a href="https://eslint.org/">
-        <img alt="Linter ESLint" src="https://img.shields.io/badge/linter-eslint-8080f2?style=flat-square&logo=eslint">
-    </a>
-    <a href="https://prettier.io/">
-        <img alt="Code style Prettier" src="https://img.shields.io/badge/code%20style-prettier-f8bc45?style=flat-square&logo=prettier">
-    </a>
-    <img alt="Repository Top Language" src="https://img.shields.io/github/languages/top/privacy-scaling-explorations/p0tion?style=flat-square">
+        <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square">
     </a>
 </p>
 
-<div align="center">
-    <h4>
-        <a href="/CONTRIBUTING.md">
-            👥 Contributing
-        </a>
-        <span>&nbsp;&nbsp;|&nbsp;&nbsp;</span>
-        <a href="/CODE_OF_CONDUCT.md">
-            🤝 Code of conduct
-        </a>
-        <span>&nbsp;&nbsp;|&nbsp;&nbsp;</span>
-        <a href="https://github.com/privacy-scaling-explorations/p0tion/contribute">
-            🔎 Issues
-        </a>
-        <span>&nbsp;&nbsp;|&nbsp;&nbsp;</span>
-        <a href="/SECURITY.md">
-            🔒 Security
-        </a>
-        <span>&nbsp;&nbsp;|&nbsp;&nbsp;</span>
-        <a href="https://discord.gg/sF5CT5rzrR">
-            🗣️ Chat &amp; Support
-        </a>
-    </h4>
-</div>
-<br>
+---
 
-| p0tion has been intentionally designed as an agnostic-from-ceremony public good toolkit, with the aim of making Groth16 zk-applications scale and become production-ready in a safe and secure manner by running Phase 2 Trusted Setup ceremonies. |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+Anyone can contribute fresh randomness from their browser or the CLI. The system coordinates the queue, stores the proving keys, verifies every contribution server-side, and publishes everything needed to check the result independently.
 
-Our design philosophy ensures that p0tion stands as the optimal choice for running secure Groth16 zk-applications via automated phase2 ceremonies. The entire process has been streamlined through the easy to use and configure infrastructure, simplifying coordination, scalability, and minimizing the burden of conducting ceremonies from scratch. Additionally, our clear and user-friendly documentation and code, as well as rapid onboarding and deployment, guarantee an adaptable tool that can easily accommodate the evolving needs of developers.
+> **The one thing to remember about a trusted setup:** it is secure as long as **at least one** participant was honest and destroyed their secret randomness. You do not have to trust the organizers, the other contributors, or the website — you only have to trust *yourself*, or anyone else who contributed honestly.
 
-## ⚠️ Status
+---
 
-This project is not actively developed anymore. Unless there are critical bugs we will not be able to add new features. It is ready to run trusted setups ceremonies by external third parties. You can use this [tutorial](https://www.notion.so/pse-team/P0tion-c3e1b94be4214cb8998104c9bf30d7a8) to configure and start using p0tion. If you need more info contact us in our [Discord channel](https://discord.com/channels/943612659163602974/1164313923357519892) (join the PSE's Discord server [here](https://discord.com/invite/sF5CT5rzrR)).
+## Contents
 
-## 📦 Packages
+- [What this is](#what-this-is)
+- [How it works](#how-it-works)
+- [The circuits](#the-circuits)
+- [Contributing to the ceremony](#contributing-to-the-ceremony)
+- [Architecture](#architecture)
+- [Running your own deployment](#running-your-own-deployment)
+- [Trust model and guarantees](#trust-model-and-guarantees)
+- [License](#license)
 
-<table>
-    <th>Package</th>
-    <th>Version</th>
-    <th>Downloads</th>
-    <tbody>
-       <tr>
-            <td>
-                <a href="/packages/actions">
-                    @p0tion/actions
-                </a>
-            </td>
-            <td>
-                <!-- NPM version -->
-                <a href="https://npmjs.org/package/@p0tion/actions">
-                    <img src="https://img.shields.io/npm/v/@p0tion/actions.svg?style=flat-square" alt="NPM version" />
-                </a>
-            </td>
-            <td>
-                <!-- Downloads -->
-                <a href="https://npmjs.org/package/@p0tion/actions">
-                    <img src="https://img.shields.io/npm/dm/@p0tion/actions.svg?style=flat-square" alt="Downloads" />
-                </a>
-            </td>
-        </tr>
-       <tr>
-            <td>
-                <a href="/packages/backend">
-                    @p0tion/backend
-                </a>
-            </td>
-            <td>
-                <!-- NPM version -->
-                <a href="https://npmjs.org/package/@p0tion/backend">
-                    <img src="https://img.shields.io/npm/v/@p0tion/backend.svg?style=flat-square" alt="NPM version" />
-                </a>
-            </td>
-            <td>
-                <!-- Downloads -->
-                <a href="https://npmjs.org/package/@p0tion/backend">
-                    <img src="https://img.shields.io/npm/dm/@p0tion/backend.svg?style=flat-square" alt="Downloads" />
-                </a>
-            </td>
-        </tr>
-       <tr>
-            <td>
-                <a href="/packages/phase2cli">
-                    @p0tion/phase2cli
-                </a>
-            </td>
-            <td>
-                <!-- NPM version -->
-                <a href="https://npmjs.org/package/@p0tion/phase2cli">
-                    <img src="https://img.shields.io/npm/v/@p0tion/phase2cli.svg?style=flat-square" alt="NPM version" />
-                </a>
-            </td>
-            <td>
-                <!-- Downloads -->
-                <a href="https://npmjs.org/package/@p0tion/phase2cli">
-                    <img src="https://img.shields.io/npm/dm/@p0tion/phase2cli.svg?style=flat-square" alt="Downloads" />
-                </a>
-            </td>
-        </tr>
-    <tbody>
+---
 
-</table>
+## What this is
 
-## 🛠 Installation
+Veilnyx uses Groth16 zk-SNARKs. Groth16 needs a **circuit-specific proving key** (a `.zkey`), and generating that key involves secret randomness (often called *toxic waste*). If a single party generated the key alone and kept that randomness, they could forge proofs.
 
-Clone this repository
+A **Phase 2 trusted setup ceremony** removes that risk by having many independent people each fold their own secret randomness into the key, one after another, and then destroy it. The final key is safe unless **every single** contributor colluded or was compromised. One honest contributor is enough.
 
-```bash
-git clone https://github.com/privacy-scaling-explorations/p0tion.git
+This toolkit runs that ceremony with both a **browser-based UI** and a **CLI**:
+
+- **Your randomness never leaves your device.** The contribution is computed in a WebAssembly worker in your browser (or natively via the CLI). Only the transformed proving key is uploaded — the secret is zeroed from memory immediately and never written to disk or sent to the coordinator.
+- **Every contribution is verified** server-side by Firebase Cloud Functions (or an EC2 VM for large circuits) before it is accepted.
+- **The result is publicly checkable.** The final proving keys, verification keys, and a full transcript are published so anyone can reproduce the checks with standard tooling (`snarkjs`).
+
+---
+
+## How it works
+
+```
+                    ┌───────────────────────────────────────────────┐
+   Genesis zkey ───>│  contribution 1 > contribution 2 > … > N      │──> Final zkey
+   (from Phase 1    │  (each contributor folds in secret entropy,    │   (+ vkey,
+    ptau + r1cs)    │   server verifies, hash recorded in a chain)  │    transcript)
+                    └───────────────────────────────────────────────┘
 ```
 
-Install the dependencies
+1. **Genesis.** The coordinator runs the Phase 1 → Phase 2 transition, producing a *genesis* `.zkey` per circuit from the circuit's `.r1cs` and a Perpetual Powers of Tau (`.ptau`) file. The genesis is stored on S3 and its hash is recorded.
+
+2. **Contributions.** Each contributor downloads the current `.zkey`, folds in randomness derived from their own device (browser CSPRNG or Node `crypto.randomBytes`), and uploads the result. The server re-downloads the artifacts and independently verifies the new key via `snarkjs zKey.verifyFromInit(...)`, recording the contribution's hash in a running chain.
+
+3. **Finalization.** When the ceremony ends, the coordinator finalizes each circuit — exporting the **verification key** and **final proving key**, plus a transcript of the entire ceremony. The server re-verifies the whole chain from the pinned genesis before exporting.
+
+---
+
+## The circuits
+
+The ceremony covers Veilnyx's Groth16 circuits. Contributors contribute to each circuit in the ceremony sequentially. Larger circuits have more constraints and take longer.
+
+The exact circuit list and constraint counts are configured per ceremony by the coordinator. Circuit sizes range from small (a few thousand constraints) to large (hundreds of thousands), with contribution times scaling accordingly.
+
+---
+
+## Contributing to the ceremony
+
+### Requirements
+
+- A **desktop browser** (the contribution runs a heavy WASM computation) — or **Node.js 20+** for the CLI.
+- A **GitHub account** — sign-in is required to prevent spam and to give each participant a place in the queue. Your account must meet minimum reputation criteria (account age) to prevent sybil attacks.
+
+### What happens, step by step
+
+1. **Sign in with GitHub.** On the ceremony page, click Sign in with GitHub. A popup asks you to authorize sign-in — identity only. No install, no terminal.
+
+2. **Join the queue.** Each circuit processes one contributor at a time. The page shows your position in the waiting queue. When it's your turn, your browser begins automatically.
+
+3. **Your browser contributes.** For each circuit it automatically:
+   - **Downloads** the latest zKey from the previous contributor
+   - **Computes** your contribution — generates fresh randomness via `crypto.getRandomValues` and mixes it into the zKey inside a Web Worker. Your randomness never leaves your machine.
+   - **Uploads** your new contribution to storage
+
+4. **Server verifies.** After upload, a Cloud Function independently re-downloads the artifacts and runs `snarkjs` verification. Your contribution is accepted only if it passes.
+
+5. **Get your attestation.** Once verified, a public attestation is published as a GitHub Gist by the ceremony bot, recording the verified contribution hashes. You can share it on X/Twitter.
+
+### What happens to your secret randomness
+
+Your secret entropy is generated in memory (browser: `crypto.getRandomValues`; CLI: `crypto.randomBytes`), used to transform the keys, and then **immediately zeroed**. It is never written to disk and never transmitted to the coordinator — only the resulting proving key (which reveals nothing about your secret) is uploaded.
+
+### How long it takes
+
+Plan for it to take a while — this is normal and expected. For each circuit your device downloads the current proving key, computes your contribution, and uploads the result. Total time is dominated by your CPU and connection speed. There is nothing to babysit: keep the tab open and let it finish.
+
+### Contributing via the CLI
+
+The browser flow is the recommended path. If you are on a low-memory device, or contributing to a very large circuit that exceeds your browser's available memory, you can use the command-line tool:
 
 ```bash
+npm install -g @veilnyx-sdk/phase2cli
+phase2cli auth
+phase2cli contribute
+```
+
+The CLI streams computation through your filesystem and supports **resuming** — if your process crashes during download, compute, or upload, re-run `phase2cli contribute` to pick up from the last completed step.
+
+---
+
+## Architecture
+
+This is a Yarn 4 monorepo with four packages:
+
+| Package | Description |
+|---|---|
+| [`@p0tion/actions`](./packages/actions) | Core library — ceremony lifecycle helpers, S3 storage (presigned URLs), contribution verification, and Firebase callable wrappers |
+| [`@p0tion/backend`](./packages/backend) | Firebase Cloud Functions — user registration (GitHub reputation check), queue coordination, contribution verification (`verifycontribution`), attestation publishing, and presigned-URL issuance |
+| [`@p0tion/frontend`](./packages/frontend) | Next.js web app — browser-based ceremony participation with in-browser `snarkjs` via Web Workers, GitHub popup auth, and real-time queue/progress UI |
+| [`@veilnyx-sdk/phase2cli`](./packages/phase2cli) | Interactive CLI — terminal-based contribution with GitHub Device Flow auth, filesystem-based computation, and resume support |
+
+### How the pieces fit together
+
+- **Storage:** All ceremony artifacts (`.zkey` files) live on **AWS S3**. The client never holds AWS credentials — it receives presigned URLs from Cloud Functions for both downloads and multipart uploads.
+- **Auth:** GitHub OAuth (popup in browser, Device Flow in CLI) → Firebase Authentication. The backend runs a reputation check on sign-up (minimum followers, repos, account age).
+- **Verification:** Runs entirely server-side in a Cloud Function (or EC2 for large circuits). The server re-downloads the uploaded artifacts and independently re-derives the verdict via `snarkjs`. The client's self-reported hash is never trusted for the soundness decision.
+- **Attestation:** Published server-side by a bot using a confined token. The browser never holds a write-scoped GitHub token.
+- **snarkjs:** Pinned at `0.7.3`, self-hosted in the frontend (`public/vendor/`), and runtime-hash-verified (SHA-384) before execution. No CDN dependency.
+
+---
+
+## Running your own deployment
+
+### Prerequisites
+
+- **Node.js** >= 20
+- **Yarn** v4 (included via `corepack`)
+- **Java JDK** >= 11 (required by the Firebase Emulator for local testing)
+- A **Firebase** project on the Blaze plan (for Cloud Functions)
+- An **AWS** account (S3 for artifact storage)
+- A **GitHub OAuth App**
+
+### 1. Install
+
+```bash
+git clone https://github.com/veilnyx/p0tion.git
 cd p0tion && yarn
 ```
 
-## 📜 Usage
-
-Run [Rollup](https://www.rollupjs.org) to build all the packages
+### 2. Build
 
 ```bash
 yarn build
 ```
 
-### 🔎 Code Quality
+### 3. Configure environment
 
-Run [ESLint](https://eslint.org/) to analyze the code and catch bugs
-
-```bash
-yarn lint
-```
-
-Or to automatically lint the code
+Each package has a template — copy it to `.env` and fill in your values:
 
 ```bash
-yarn lint:fix
+cp packages/actions/.env.default packages/actions/.env
+cp packages/backend/.default.env packages/backend/.env
+cp packages/phase2cli/.env.default packages/phase2cli/.env
 ```
 
-Run [Prettier](https://prettier.io/) to check formatting rules
+For the frontend, create a `.env.local` with your `NEXT_PUBLIC_FIREBASE_*` variables.
+
+You will also need a Firebase service account key at `packages/backend/serviceAccountKey.json`. See the [Firebase docs](https://firebase.google.com/docs/admin/setup#set-up-project-and-service-account).
+
+### 4. Deploy Firebase
+
+Update `packages/backend/.firebaserc` with your Firebase project IDs, then:
 
 ```bash
-yarn prettier
+cd packages/backend && yarn firebase:deploy
 ```
 
-Or to automatically format the code
+### 5. Run locally
 
-```bash
-yarn prettier:write
-```
-
-### 📝 Testing
-
-For test execution (e2e/unit) we leverage [Jest](https://jestjs.io/).
-
-#### Local Environment
-
-**Prerequisites**
-
--   Node.js version 16.0 or higher.
--   Java JDK version 11 or higher.
-
-The Java JDK is required in order to simulate the Firebase services by using the official Firebase Emulator. Note that the first run will result in a download of ~62 MB and no additional configuration is required.
-
-Run Jest to execute (e2e/unit) tests on the emulator locally
+Start the Firebase Emulator and run tests:
 
 ```bash
 yarn test
 ```
 
-#### Production Environment
-
-**Prerequisites**
-
--   A Firebase Application w/ active billing (Blaze Plan) in order to support Cloud Functions deployment.
--   Copy the `packages/actions/.env.default` file as `.env` `cp .env.default .env` and add your environment variables.
--   Copy the `packages/backend/.default.env` file as `.env` `cp .default.env .env` and add your environment variables.
--   Generate and store a configuration file with your service account's credentials as described in this [documentation](https://firebase.google.com/docs/admin/setup#set-up-project-and-service-account) inside the `packages/backend/serviceAccountKey.json` file.
--   Navigate to the backend package by running `cd packages/backend`
--   Rename the `.firebaserc` production project alias with your Firebase project name.
--   Deploy your Firebase Application in production by running `yarn firebase:deploy` (this may take a while to propagate).
--   Remember that if it is your first time using these functions, you might need to give permissions in Google Cloud Console so any user can execute them without running into unauthenticated errors. For more info check this [stack overflow thread](https://stackoverflow.com/questions/61151247/newly-created-firebase-functions-throwing-unauthenticated-error).
-
-Run Jest to run (e2e/unit) tests in a production environment:
+Start the frontend in development:
 
 ```bash
-yarn test:prod
+cd packages/frontend && yarn dev
 ```
 
-### ➕ Contributions
-
-p0tion uses [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). The rules are enforced when running `git commit` or the [command line utility](https://github.com/commitizen/cz-cli) `yarn commit`.
-
-The commands trigger a verification of changed files to check compliance with custom ESLint and Prettier rules.
-
-<!-- ### Documentation (JS libraries) - soon
-
-Run [TypeDoc](https://typedoc.org/) to generate a documentation website for each package
+### Linting and formatting
 
 ```bash
-yarn docs
+yarn lint          # ESLint
+yarn lint:fix      # auto-fix
+yarn prettier      # check formatting
+yarn prettier:fix  # auto-format
 ```
 
-The output will be placed on the `docs` folder. -->
+---
+
+## Trust model and guarantees
+
+- **1-of-N honesty.** The final keys are secure if at least one contributor was honest and destroyed their randomness. Contributions are computed client-side and the secret is never uploaded.
+- **Server-side verification of every contribution.** The backend re-downloads artifacts and independently runs `snarkjs` verification — it never trusts client-reported results for the soundness decision.
+- **No server-side compute.** Entropy generation and `zKey.contribute` run 100% client-side (browser Web Worker or CLI). No server-side compute path exists. This is by design — offloading the computation would break the 1-of-N honesty guarantee.
+- **Supply-chain pinning.** `snarkjs@0.7.3` is exact-pinned, self-hosted, and runtime-hash-verified (SHA-384). No CDN loading.
+- **CSPRNG entropy.** Auto-generated entropy uses `crypto.getRandomValues` (browser) or `crypto.randomBytes` (Node) — never `Math.random()`.
+- **Minimal token exposure.** The browser holds no write-scoped GitHub token. Attestation publishing uses a confined bot token in the Cloud Function, never exposed to the client.
+
+---
 
 ## License
 
-This repository is released under the [MIT](https://github.com/privacy-scaling-explorations/p0tion/blob/main/LICENSE) License.
+Released under the [MIT License](./LICENSE).

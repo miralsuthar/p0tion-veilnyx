@@ -61,6 +61,19 @@ export const SPECIFIC_ERRORS = {
         "Unable to retrieve the authenticated user.",
         "Authenticated user information could not be retrieved. No document will be created in the relevant collection."
     ),
+    // nb. attestation errors are intentionally OPAQUE to the client (no token, no raw GitHub response in
+    // the surfaced message). The distinguishing diagnostics (bot-token rejected vs GitHub unreachable)
+    // are written to the server logs only, with the token value omitted.
+    SE_ATTESTATION_BOT_TOKEN_MISSING: makeError(
+        "failed-precondition",
+        "Attestation publishing is not configured.",
+        "The server-side gist bot token (GIST_BOT_TOKEN) is not set. This is a server configuration issue."
+    ),
+    SE_ATTESTATION_PUBLISH_FAILED: makeError(
+        "internal",
+        "Unable to publish the contribution attestation.",
+        "The attestation gist could not be published. Please retry later or contact the coordinator."
+    ),
     SE_AUTH_SET_CUSTOM_USER_CLAIMS_FAIL: makeError(
         "invalid-argument",
         "Unable to set custom claims for authenticated user."
@@ -125,6 +138,11 @@ export const SPECIFIC_ERRORS = {
         "failed-precondition",
         "Unable to progress to next circuit for contribution",
         "In order to progress for the contribution the participant must have just been registered for the ceremony or have just finished a contribution."
+    ),
+    SE_CONTRIBUTE_CANNOT_RESTART_STALE_CONTRIBUTION: makeError(
+        "failed-precondition",
+        "Unable to restart the current circuit contribution.",
+        "The participant must be actively contributing (downloading, computing, uploading, or verifying) to restart from the latest zkey."
     ),
     SE_PARTICIPANT_CEREMONY_NOT_OPENED: makeError(
         "failed-precondition",

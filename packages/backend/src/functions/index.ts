@@ -15,6 +15,9 @@ export {
     temporaryStoreCurrentContributionMultiPartUploadId,
     temporaryStoreCurrentContributionUploadedChunkData,
     progressToNextCircuitForContribution,
+    restartCurrentCircuitContribution,
+    heartbeatCurrentContributor,
+    releaseContributorOnLeave,
     checkAndPrepareCoordinatorForFinalization
 } from "./participant"
 export {
@@ -32,6 +35,7 @@ export {
     completeMultiPartUpload
 } from "./storage"
 export { bandadaValidateProof } from "./bandada"
+export { publishAttestation } from "./attestation"
 export { checkNonceOfSIWEAddress } from "./siwe"
 export { checkAndRemoveBlockingContributor, resumeContributionAfterTimeoutExpiration } from "./timeout"
 

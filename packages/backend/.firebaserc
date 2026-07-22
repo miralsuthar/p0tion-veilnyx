@@ -1,6 +1,6 @@
 {
   "projects": {
-    "dev": "demo-p0tion",
-    "prod": "p0tion-ceremony-ba7b5"
+    "dev": "YOUR-FIREBASE-DEV-PROJECT-ID",
+    "prod": "YOUR-FIREBASE-PROD-PROJECT-ID"
   }
 }

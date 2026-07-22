@@ -1,32 +1,41 @@
 # Security Policy
 
-Security vulnerabilities should be disclosed to the project maintainers through [Discord], or alternatively via telegram.
+**Organization:** Veilnyx
 
-[Discord]: https://discord.com/invite/bTdZfpc69U
+## Reporting a Vulnerability
 
-## Bug Bounty
+If you discover a security vulnerability, **please do not open a public issue.** Instead, report it by emailing our security team at **security@veilnyx.com**.
 
-At this time there is no active bug bounty for p0tion.
+Please provide as much detail as possible, including:
+
+- Steps to reproduce the vulnerability
+- Any relevant code, logs, or screenshots
+- A description of the potential impact
+
+We take all security vulnerabilities seriously. Once we receive your report, we will:
+
+1. Acknowledge receipt as soon as possible.
+2. Investigate the issue and determine the impact.
+3. Prepare a fix, if necessary, and plan for disclosure.
+
+## Disclosure Policy
+
+We aim to publicly disclose vulnerabilities only after we have:
+
+- Confirmed the vulnerability and developed patches or mitigations.
+- Coordinated with the person or team who reported the vulnerability.
+- Deployed solutions or made a fix available.
+
+We are grateful for the community's contributions to maintaining the security of our projects and appreciate responsible disclosure of vulnerabilities.
 
 ## Security Patches
 
-Security vulnerabilities will be patched as soon as responsibly possible, and published as an advisory on this repository (see [advisories]) and on the affected npm packages.
-
-[advisories]: https://github.com/privacy-scaling-explorations/p0tion/security/advisories
-
-### Supported Versions
-
-Security patches will be released for the latest minor of a given major release. For example, if an issue is found in versions >=4.6.0 and the latest is 4.8.0, the patch will be released only in version 4.8.1.
-
-Only critical severity bug fixes will be backported to past major releases.
-
-| Version | Critical security fixes | Other security fixes |
-| ------- | ----------------------- | -------------------- |
-| 4.x     | :white_check_mark:      | :white_check_mark:   |
-| 3.4     | :white_check_mark:      | :x:                  |
-| 2.5     | :white_check_mark:      | :x:                  |
-| < 2.0   | :x:                     | :x:                  |
+Security vulnerabilities will be patched as soon as responsibly possible and published as an advisory on this repository.
 
 ## Legal
 
-p0tion is made available under the MIT License, which disclaims all warranties in relation to the project and which limits the liability of those that contribute and maintain the project, including the Ethereum Foundation (EF). You are solely responsible for any use of p0tion and you assume all risks associated with any such use. This Security Policy in no way evidences or represents an on-going duty by any contributor, including the EF, to correct any flaws or alert you to all or any of the potential risks of utilizing the project.
+This project is made available under the MIT License, which disclaims all warranties in relation to the project and limits the liability of those that contribute and maintain it. You are solely responsible for any use of this software and you assume all risks associated with any such use. This Security Policy in no way evidences or represents an on-going duty by any contributor to correct any flaws or alert you to all or any of the potential risks of utilizing the project.
+
+## Contact
+
+For general questions or comments about security, feel free to email **security@veilnyx.com**.

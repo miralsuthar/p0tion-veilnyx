@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef, useCallback } from "react"
 import {
   getAllCeremonies,
   getCeremonyById,
@@ -31,6 +31,8 @@ export function useCeremonies() {
   return { ceremonies, loading, error }
 }
 
+const POLL_INTERVAL_MS = 2 * 60 * 1000 // 2 minutes
+
 export function useCeremonyDetail(ceremonyId: string) {
   const [ceremony, setCeremony] = useState<CeremonyWithId | null>(null)
   const [circuits, setCircuits] = useState<CircuitWithId[]>([])
@@ -41,48 +43,51 @@ export function useCeremonyDetail(ceremonyId: string) {
   const [avatars, setAvatars] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
-  useEffect(() => {
-    let cancelled = false
-
-    async function load() {
-      try {
-        const cer = await getCeremonyById(ceremonyId)
-        if (cancelled) return
-        if (!cer) {
-          setError("Ceremony not found")
-          setLoading(false)
-          return
-        }
-        setCeremony(cer)
-
-        const [circs, parts] = await Promise.all([
-          getCeremonyCircuits(ceremonyId),
-          getCeremonyParticipants(ceremonyId),
-        ])
-        if (cancelled) return
-        setCircuits(circs)
-        setParticipants(parts)
-
-        const [contribs, avs] = await Promise.all([
-          loadContributions(ceremonyId, circs),
-          getParticipantAvatars(parts.map((p) => p.id)),
-        ])
-        if (cancelled) return
-        setContributionsByCircuit(contribs)
-        setAvatars(avs)
-      } catch (e: any) {
-        if (!cancelled) setError(e.message)
-      } finally {
-        if (!cancelled) setLoading(false)
+  const load = useCallback(async (isInitial: boolean) => {
+    try {
+      const cer = await getCeremonyById(ceremonyId)
+      if (!cer) {
+        if (isInitial) setError("Ceremony not found")
+        return
       }
-    }
+      setCeremony(cer)
 
-    load()
-    return () => {
-      cancelled = true
+      const [circs, parts] = await Promise.all([
+        getCeremonyCircuits(ceremonyId),
+        getCeremonyParticipants(ceremonyId),
+      ])
+      setCircuits(circs)
+      setParticipants(parts)
+
+      const [contribs, avs] = await Promise.all([
+        loadContributions(ceremonyId, circs),
+        getParticipantAvatars(parts.map((p) => p.id)),
+      ])
+      setContributionsByCircuit(contribs)
+      setAvatars(avs)
+    } catch (e: any) {
+      if (isInitial) setError(e.message)
+    } finally {
+      if (isInitial) setLoading(false)
     }
   }, [ceremonyId])
+
+  useEffect(() => {
+    if (!ceremonyId) {
+      setLoading(false)
+      return
+    }
+
+    load(true)
+
+    intervalRef.current = setInterval(() => load(false), POLL_INTERVAL_MS)
+
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current)
+    }
+  }, [ceremonyId, load])
 
   return { ceremony, circuits, contributionsByCircuit, participants, avatars, loading, error }
 }

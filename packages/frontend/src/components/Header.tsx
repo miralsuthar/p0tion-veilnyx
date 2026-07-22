@@ -27,7 +27,7 @@ export default function Header() {
                 {/* Nav */}
                 <nav className="flex items-stretch gap-[26px]">
                     <NavLink href="/" active={pathname === "/"}>
-                        Ceremonies
+                        Home
                     </NavLink>
                     <NavLink href="/guide" active={pathname === "/guide"}>
                         Guide
@@ -50,7 +50,7 @@ function NavLink({
     return (
         <Link
             href={href}
-            className={`relative flex items-center text-[13px] font-semibold transition-colors ${active ? "text-white" : "text-white/45 hover:text-white/70"
+            className={`relative flex items-center text-[13px] font-semibold transition-colors ${active ? "text-white" : "text-white/70 hover:text-white/90"
                 }`}
         >
             {children}

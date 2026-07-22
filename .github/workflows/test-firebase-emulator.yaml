@@ -8,6 +8,8 @@ on:
 jobs:
   start-runner:
     name: Start self-hosted EC2 runner
+    # Only the upstream repo has the AWS/EC2 self-hosted-runner secrets; skip in forks so CI doesn't fail.
+    if: github.repository == 'privacy-scaling-explorations/p0tion'
     runs-on: ubuntu-latest
     outputs:
       label: ${{ steps.start-ec2-runner.outputs.label }}
@@ -39,6 +41,7 @@ jobs:
   do-the-job:
     name: Do the job on the runner
     needs: start-runner # required to start the main job when the runner is ready
+    if: github.repository == 'privacy-scaling-explorations/p0tion'
     runs-on: ${{ needs.start-runner.outputs.label }} # run the job on the newly created runner
     steps:
       - name: checkout repo
@@ -84,7 +87,8 @@ jobs:
       - start-runner # required to get output from the start-runner job
       - do-the-job # required to wait when the main job is done
     runs-on: ubuntu-latest
-    if: ${{ always() }} # required to stop the runner even if the error happened in the previous jobs
+    # Stop the runner even on prior-job errors, but only in the upstream repo (forks have no runner).
+    if: ${{ always() && github.repository == 'privacy-scaling-explorations/p0tion' }}
     steps:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v2

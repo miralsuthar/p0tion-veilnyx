@@ -28,3 +28,17 @@ docs/*
 
 
 *.env
+
+# Firebase local cache
+.firebase/
+
+# build output
+dist/
+build/
+
+# secrets / credentials (never commit real values).
+# nb. tracked example files like .env.default / .default.env are intentionally NOT matched here.
+*serviceAccountKey*
+*.pem
+*.key
+.env*.local
